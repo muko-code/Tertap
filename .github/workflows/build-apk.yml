@@ -35,7 +35,7 @@ jobs:
             exit 1
           fi
           mv "$apk" Tertap-debug.apk
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: Tertap-debug-apk
           path: Tertap-debug.apk
