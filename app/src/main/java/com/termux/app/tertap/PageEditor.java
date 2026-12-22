@@ -5,6 +5,7 @@ import android.os.SystemClock;
 import android.text.Layout;
 import android.view.View;
 import android.widget.LinearLayout;
+import androidx.core.view.OneShotPreDrawListener;
 import java.util.*;
 import static com.termux.app.tertap.Book.*;
 
@@ -34,6 +35,7 @@ final class PageEditor implements TertapParagraphEditText.Host {
             if (book == null || book.status == Status.COMPLETED) return;
             int row = lines().size() - 1;
             activate(row, lines().get(row).text.length());
+            owner.dirty();
             owner.keyboard(current());
         });
         scroll.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
@@ -54,7 +56,17 @@ final class PageEditor implements TertapParagraphEditText.Host {
     private void tap(HyphenatedParagraphView view, int offset) {
         int row = rows.indexOfChild(view);
         if (row < 0 || book == null || book.status != Status.ACTIVE) return;
+        int screenY = view.getTop() + view.lineTop(offset) - scroll.getScrollY();
         activate(row, offset);
+        TertapParagraphEditText edit = active;
+        // Both layouts share metrics, but a hyphen can change the number of lines
+        // preceding the tap. Anchor the same raw offset in the new layout.
+        OneShotPreDrawListener.add(edit, () -> {
+            if (edit != active || edit.getLayout() == null) return;
+            int top = edit.getTop() + editLineTop(edit, offset);
+            int bottom = Math.max(0, scroll.getHeight() - edit.getLineHeight() - owner.dp(5));
+            scroll.scrollTo(0, top - Math.max(0, Math.min(screenY, bottom)));
+        });
         owner.keyboard(active);
         owner.dirty();
     }
@@ -80,6 +92,12 @@ final class PageEditor implements TertapParagraphEditText.Host {
         binding = false;
     }
 
+    private int editLineTop(TertapParagraphEditText edit, int offset) {
+        Layout layout = edit.getLayout();
+        int line = layout.getLineForOffset(Math.min(offset, edit.length()));
+        return edit.getTotalPaddingTop() + layout.getLineTop(line);
+    }
+
     private void makePassive(int row) {
         rows.removeViewAt(row);
         rows.addView(passive(lines().get(row)), row, new LinearLayout.LayoutParams(-1, -2));
@@ -89,8 +107,18 @@ final class PageEditor implements TertapParagraphEditText.Host {
         if (active == null || binding) return;
         int row = rows.indexOfChild(active);
         binding = true;
+        int offset = book.lastCursorOffset;
+        boolean laidOut = active.getLayout() != null && active.isLaidOut();
+        int screenY = laidOut ? active.getTop() + editLineTop(active, offset) - scroll.getScrollY() : 0;
         active = null;
-        if (row >= 0) makePassive(row);
+        if (row >= 0) {
+            makePassive(row);
+            HyphenatedParagraphView view = (HyphenatedParagraphView) rows.getChildAt(row);
+            if (laidOut) OneShotPreDrawListener.add(view, () -> {
+                if (active == null && view.getParent() == rows)
+                    scroll.scrollTo(0, view.getTop() + view.lineTop(offset) - screenY);
+            });
+        }
         binding = false;
     }
 

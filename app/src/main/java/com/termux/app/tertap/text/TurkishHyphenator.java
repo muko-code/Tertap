@@ -8,6 +8,9 @@ import java.util.*;
 public final class TurkishHyphenator {
     private static final Locale TR = new Locale("tr", "TR");
     private static final int MIN = 2;
+    // Explicit project exception requested as elek-trik. The upstream
+    // patterns alone give elekt-rik. Keys are lower-case Turkish words.
+    private static final Map<String, Integer> EXCEPTIONS = Collections.singletonMap("elektrik", 4);
     private static final class Node {
         final Map<Character, Node> children = new HashMap<>();
         byte[] weights;
@@ -53,11 +56,6 @@ public final class TurkishHyphenator {
 
     private void match(String part, int base, List<Integer> result) {
         String word = part.toLowerCase(TR);
-        // Explicit project exception, separate from TeX's unmodified elekt-rik.
-        if (word.equals("elektrik")) {
-            result.add(base + 4);
-            return;
-        }
         String padded = "." + word + ".";
         byte[] scores = new byte[padded.length() + 1];
         for (int i = 0; i < padded.length(); i++) {
@@ -70,8 +68,9 @@ public final class TurkishHyphenator {
                     scores[i+k] = (byte) Math.max(scores[i+k], node.weights[k]);
             }
         }
+        Integer exception = EXCEPTIONS.get(word);
         for (int cut = MIN; cut <= word.length() - MIN; cut++) {
-            if (scores[cut + 1] % 2 == 1) result.add(base + cut);
+            if (exception == null ? scores[cut + 1] % 2 == 1 : cut == exception) result.add(base + cut);
         }
     }
 

@@ -33,6 +33,7 @@ final class HyphenatedParagraphView extends View {
     private final TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final TurkishLineBreaker breaker;
     private final int margin;
+    private final Rect clip = new Rect();
     private List<Line> lines;
     private String display;
     private int prefix, color, lineHeight, baseline, measuredWidth, indent;
@@ -98,10 +99,22 @@ final class HyphenatedParagraphView extends View {
         return lines.get(row).position(index, measuredWidth, alignment, row == lines.size() - 1);
     }
 
+    int lineTop(int offset) {
+        if (lines == null) return getPaddingTop();
+        for (int row = lines.size() - 1; row >= 0; row--) {
+            List<Run> runs = lines.get(row).runs;
+            if (!runs.isEmpty() && runs.get(0).start <= offset)
+                return getPaddingTop() + row * lineHeight;
+        }
+        return getPaddingTop();
+    }
+
     @Override protected void onDraw(Canvas canvas) {
         if (lines == null) return;
-        int y = getPaddingTop() + baseline;
-        for (int row = 0; row < lines.size(); row++, y += lineHeight) {
+        if (!canvas.getClipBounds(clip)) return;
+        int first = Math.max(0, (clip.top - getPaddingTop()) / lineHeight - 1);
+        int y = getPaddingTop() + baseline + first * lineHeight;
+        for (int row = first; row < lines.size() && y < clip.bottom + lineHeight; row++, y += lineHeight) {
             List<Run> runs = lines.get(row).runs;
             for (int i = 0; i < runs.size(); i++) {
                 Run run = runs.get(i);
