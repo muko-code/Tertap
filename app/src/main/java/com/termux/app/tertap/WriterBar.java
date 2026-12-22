@@ -10,9 +10,10 @@ import com.termux.shared.termux.extrakeys.ExtraKeysView;
 import static com.termux.app.tertap.Book.*;
 
 final class WriterBar extends PagerAdapter {
-    private static final String[] KEYS = {"‹ ÖNC","SONR ›","+SYF","# BLM","≡","GERİ","İLERİ",
-        "TAB","—","\"","←","ORTA","→","ENTER"};
-    private final TextView[] buttons = new TextView[14];
+    private final TertapKeyAction[] slots;
+    private final View[] buttons;
+    private final ImageView alignment;
+    private final TextView indent;
     private final WriterActivity owner;
     final ViewPager pager;
     EditText input;
@@ -20,13 +21,18 @@ final class WriterBar extends PagerAdapter {
 
     WriterBar(WriterActivity owner) {
         this.owner = owner;
+        slots = TertapKeyAction.slots(owner.prefs.getString("lastKey", ""));
+        buttons = new View[slots.length];
+        alignment = new ImageView(owner);
+        alignment.setScaleType(ImageView.ScaleType.CENTER);
+        indent = new androidx.appcompat.widget.AppCompatTextView(owner);
         pager = owner.findViewById(R.id.terminal_toolbar_view_pager);
         pager.setSaveEnabled(false);
         pager.setAdapter(this);
         pager.addOnPageChangeListener(new ViewPager.SimpleOnPageChangeListener() {
             @Override public void onPageSelected(int index) {
                 if (index == 1 && input != null) owner.keyboard(input);
-                else if (owner.editor.current() != null) owner.editor.current().requestFocus();
+                else if (owner.book != null && owner.book.status == Status.ACTIVE) owner.editor.current().requestFocus();
                 else if (input != null) {
                     input.clearFocus();
                     owner.hideKeyboard();
@@ -59,16 +65,26 @@ final class WriterBar extends PagerAdapter {
         ExtraKeysView grid = (ExtraKeysView) inflater.inflate(R.layout.view_terminal_toolbar_extra_keys, parent, false);
         grid.setRowCount(2);
         grid.setColumnCount(7);
-        for (int i = 0; i < KEYS.length; i++) {
-            TextView key = buttons[i] = new androidx.appcompat.widget.AppCompatTextView(owner);
-            key.setText(KEYS[i]);
-            key.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-            key.setGravity(Gravity.CENTER);
-            key.setSingleLine();
-            key.setHorizontallyScrolling(false);
-            key.setPadding(2, 0, 2, 0);
-            TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(key, 8, i == 4 || i == 10 || i == 12 ? 21 : 14,
-                1, android.util.TypedValue.COMPLEX_UNIT_SP);
+        for (int i = 0; i < slots.length; i++) {
+            TertapKeyAction item = slots[i];
+            View key;
+            if (item == TertapKeyAction.ALIGN) {
+                key = alignment;
+            } else {
+                TextView label = item == TertapKeyAction.INDENT ? indent :
+                    new androidx.appcompat.widget.AppCompatTextView(owner);
+                label.setText(item.label);
+                label.setTextColor(0xffffffff);
+                label.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+                label.setGravity(Gravity.CENTER);
+                label.setSingleLine();
+                label.setHorizontallyScrolling(false);
+                label.setPadding(2, 0, 2, 0);
+                TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(label, 8, 14,
+                    1, android.util.TypedValue.COMPLEX_UNIT_SP);
+                key = label;
+            }
+            buttons[i] = key;
             key.setBackgroundResource(android.R.drawable.list_selector_background);
             final int index = i;
             key.setOnClickListener(v -> owner.key(index));
@@ -82,19 +98,45 @@ final class WriterBar extends PagerAdapter {
         return grid;
     }
 
+    void commands() {
+        pager.setCurrentItem(1, true);
+        if (input != null) owner.keyboard(input);
+    }
+
+    TertapKeyAction at(int index) { return slots[index]; }
+
+    void lastKey(TertapKeyAction action) {
+        if (!TertapKeyAction.CHOICES.contains(action)) return;
+        owner.prefs.edit().putString("lastKey", action.name()).apply();
+        int last = slots.length - 1;
+        slots[last] = action;
+        if (buttons[last] != null) ((TextView) buttons[last]).setText(action.label);
+    }
+
     void highlight(Paragraph p) {
         selected = p;
         if (buttons[0] == null) return;
-        for (int i = 0; i < buttons.length; i++) {
-            boolean active = p != null && (i == 7 && p.indent || i == 4 && p.align == Align.J ||
-                i == 10 && p.align == Align.L || i == 11 && p.align == Align.C || i == 12 && p.align == Align.R);
-            if (buttons[i].getTag() != null && buttons[i].isSelected() == active &&
-                buttons[i].getTag().equals(p != null)) continue;
-            buttons[i].setTag(p != null);
-            buttons[i].setTextColor(active ? 0xff80deea : p == null ? 0xff888888 : 0xffffffff);
-            buttons[i].setSelected(active);
-            if (active) buttons[i].setBackgroundColor(0xff153338);
-            else buttons[i].setBackgroundResource(android.R.drawable.list_selector_background);
+        boolean active = p != null && p.indent;
+        if (indent.isSelected() != active) {
+            indent.setSelected(active);
+            if (active) indent.setBackgroundColor(0xff262626);
+            else indent.setBackgroundResource(android.R.drawable.list_selector_background);
         }
+        Align mode = p == null ? Align.J : p.align;
+        if (alignment.getTag() == mode && alignment.isSelected() == (p != null)) return;
+        alignment.setTag(mode);
+        alignment.setSelected(p != null);
+        alignment.setBackgroundColor(p == null ? 0xff000000 : 0xff262626);
+        switch (mode) {
+            case L: icon(R.drawable.align_l, "Sola yaslı"); break;
+            case C: icon(R.drawable.align_c, "Ortalanmış"); break;
+            case R: icon(R.drawable.align_r, "Sağa yaslı"); break;
+            default: icon(R.drawable.align_j, "İki yana yaslı");
+        }
+    }
+
+    private void icon(int id, String label) {
+        alignment.setImageResource(id);
+        alignment.setContentDescription("Hizalama, " + label);
     }
 }

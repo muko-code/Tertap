@@ -19,7 +19,7 @@ final class PageEditor implements TertapParagraphEditText.Host {
     };
     private Book book;
     private History history;
-    private boolean binding;
+    private boolean binding, keyEdit;
     private int words;
 
     PageEditor(WriterActivity owner) {
@@ -31,7 +31,7 @@ final class PageEditor implements TertapParagraphEditText.Host {
         rows.setPadding(pad, pad, pad, pad);
         scroll.addView(rows, -1, -2);
         rows.setOnClickListener(v -> {
-            if (book == null) return;
+            if (book == null || book.status == Status.COMPLETED) return;
             TertapParagraphEditText last = at(rows.getChildCount() - 1);
             last.requestFocus();
             last.setSelection(last.length());
@@ -48,7 +48,15 @@ final class PageEditor implements TertapParagraphEditText.Host {
     int words() { return words; }
 
     private TertapParagraphEditText field(Paragraph p) {
-        return new TertapParagraphEditText(owner, p, owner.size, owner.hyphens, this);
+        TertapParagraphEditText edit = new TertapParagraphEditText(owner, p, owner.size, owner.hyphens, this);
+        if (book.status == Status.COMPLETED) {
+            edit.setKeyListener(null);
+            edit.setCursorVisible(false);
+            edit.setShowSoftInputOnFocus(false);
+            edit.setFocusableInTouchMode(true);
+            edit.setLongClickable(false);
+        }
+        return edit;
     }
 
     void bind(Book target) {
@@ -123,10 +131,11 @@ final class PageEditor implements TertapParagraphEditText.Host {
     @Override public void changed(TertapParagraphEditText edit, String value, int before, int after) {
         int row = rows.indexOfChild(edit);
         if (binding || book == null || row < 0) return;
+        if (book.status == Status.COMPLETED) return;
         Paragraph old = lines().get(row);
         book.position(book.lastPageIndex, row, before);
         boolean split = value.indexOf('\n') >= 0;
-        record(!split);
+        record(!split && !keyEdit);
         if (split) {
             String[] parts = value.split("\n", -1);
             lines().set(row, new Paragraph(parts[0], old.align, old.indent));
@@ -147,7 +156,7 @@ final class PageEditor implements TertapParagraphEditText.Host {
 
     @Override public boolean join(TertapParagraphEditText field) {
         int row = rows.indexOfChild(field);
-        if (binding || row <= 0 || book == null) return false;
+        if (binding || row <= 0 || book == null || book.status == Status.COMPLETED) return false;
         record(false);
         Paragraph first = lines().get(row - 1);
         Paragraph second = lines().remove(row);
@@ -176,13 +185,44 @@ final class PageEditor implements TertapParagraphEditText.Host {
         reveal();
     }
 
-    void insert(boolean quote) {
+    void divider() {
+        record(false);
+        int row = book.lastCursorParagraphIndex;
+        boolean empty = lines().get(row).text.trim().isEmpty();
+        int start = empty ? row : row + 1;
+        if (empty) lines().remove(row);
+        lines().add(start, new Paragraph("---", Align.C, false));
+        lines().add(start + 1, new Paragraph(""));
+        replaceRows(start, empty ? 1 : 0, 2, 0);
+        owner.dirty();
+    }
+
+    void subheading() {
+        TertapParagraphEditText edit = current();
+        String old = edit.getText().toString();
+        String next = TertapKeyAction.toggleHeading(old);
+        int offset = edit.getSelectionStart() + next.length() - old.length();
+        int prefix = old.startsWith("## ") ? 3 : old.startsWith("# ") ? 2 : 0;
+        replace(0, prefix, next.substring(0, next.length() - old.length() + prefix), Math.max(0, offset));
+    }
+
+    void insert(String value) {
         TertapParagraphEditText e = current();
         int a = Math.max(0, Math.min(e.getSelectionStart(), e.getSelectionEnd()));
         int b = Math.max(a, Math.max(e.getSelectionStart(), e.getSelectionEnd()));
-        String value = !quote ? "— " : a == b ? "\"" : "\"" + e.getText().subSequence(a,b) + "\"";
-        e.getText().replace(a, b, value);
-        e.setSelection(a + value.length());
+        if (value.equals("\"") && a != b) value = value + e.getText().subSequence(a,b) + value;
+        replace(a, b, value, a + value.length());
+    }
+
+    private void replace(int start, int end, String value, int cursor) {
+        TertapParagraphEditText edit = current();
+        keyEdit = true;
+        try {
+            edit.getText().replace(start, end, value);
+            edit.setSelection(Math.min(cursor, edit.length()));
+        } finally {
+            keyEdit = false;
+        }
     }
 
     void undo(boolean redo) {

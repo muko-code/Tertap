@@ -21,9 +21,9 @@ public class WriterActivity extends AppCompatActivity {
     SaveQueue saves;
     Library library;
     DrawerLayout drawer;
-    private WriterBar bar;
-    private SharedPreferences prefs;
-    private TextView strip;
+    WriterBar bar;
+    SharedPreferences prefs;
+    private TextView strip, statusTitle;
     private boolean ime;
     float size;
     boolean hyphens;
@@ -49,7 +49,10 @@ public class WriterActivity extends AppCompatActivity {
         size = prefs.getFloat("size", 15f);
         hyphens = prefs.getBoolean("hyphens", true);
         strip = findViewById(R.id.writer_status);
-        strip.setHorizontallyScrolling(false);
+        statusTitle = findViewById(R.id.status_title);
+        findViewById(R.id.status_row).addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
+            if (r - l != or - ol) fitStatus();
+        });
         drawer = findViewById(R.id.drawer_layout);
         BookStore store = new BookStore(getFilesDir());
         saves = new SaveQueue(this, store);
@@ -59,19 +62,35 @@ public class WriterActivity extends AppCompatActivity {
         content.addView(editor.scroll, -1, -1);
         content.addView(library.desk, -1, -1);
         bar = new WriterBar(this);
-        strip.setOnClickListener(v -> drawer.openDrawer(Gravity.START));
+        findViewById(R.id.status_row).setOnClickListener(v -> drawer.openDrawer(Gravity.START));
         drawer.addDrawerListener(new DrawerLayout.SimpleDrawerListener() {
-            @Override public void onDrawerOpened(View view) { library.refresh(); }
+            private boolean released;
+            @Override public void onDrawerSlide(View view, float offset) {
+                if (offset == 0) released = false;
+                else if (!released) {
+                    released = true;
+                    if (editor.current() != null) editor.current().clearFocus();
+                }
+            }
+            @Override public void onDrawerOpened(View view) {
+                onDrawerSlide(view, 1);
+                library.refresh();
+            }
+            @Override public void onDrawerClosed(View view) {
+                released = false;
+                if (bar.pager.getCurrentItem() == 0 && editor.current() != null) editor.current().requestFocus();
+            }
         });
         findViewById(R.id.settings_button).setOnClickListener(v -> settings());
         findViewById(R.id.toggle_keyboard_button).setOnClickListener(v -> {
             drawer.closeDrawers();
             if (ime) hideKeyboard();
             else if (bar.pager.getCurrentItem() == 1) keyboard(bar.input);
-            else if (book != null) keyboard(editor.current());
+            else if (book != null && book.status == Status.ACTIVE) keyboard(editor.current());
             else bar.pager.setCurrentItem(1);
         });
-        Book previous = library.find(prefs.getString("open", ""));
+        Book previous = library.firstGuide();
+        if (previous == null) previous = library.find(prefs.getString("open", ""));
         if (previous == null) desk();
         else open(previous, -1, 0, false);
     }
@@ -110,17 +129,31 @@ public class WriterActivity extends AppCompatActivity {
         else if (saves.flush()) finish();
     }
 
+    private void fitStatus() {
+        int width = ((View) strip.getParent()).getWidth();
+        if (width == 0) return;
+        float base = 10 * getResources().getDisplayMetrics().scaledDensity;
+        float measured = strip.getPaint().measureText(strip.getText().toString());
+        float available = Math.max(1, width - dp(statusTitle.getVisibility() == View.VISIBLE ? 74 : 8));
+        float px = measured == 0 ? base : Math.min(base, strip.getTextSize() * available / measured);
+        strip.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px);
+        statusTitle.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px);
+    }
+
     void status() {
+        statusTitle.setVisibility(book == null ? View.GONE : View.VISIBLE);
         if (book == null) {
-            strip.setText("~/tertap · Komutlar için tuşları sola kaydırın");
+            strip.setText("~/tertap · Komutlar için tuşları sağa kaydırın");
             bar.highlight(null);
-            return;
+        } else {
+            statusTitle.setText("~/" + book.title.toLowerCase(TR).replace(' ', '-'));
+            String page = " · Sayfa " + (book.lastPageIndex + 1) + "/" + book.pages.size();
+            strip.setText(page + (book.status == Status.COMPLETED ?
+                " · Tamamlandı · düzenlemek için \"devam\"" :
+                " · " + editor.words() + " kelime · " + Math.round(size) + "pt · " + saves.state));
+            bar.highlight(book.page().lines.get(book.lastCursorParagraphIndex));
         }
-        String title = book.title.toLowerCase(TR).replace(' ', '-');
-        if (title.codePointCount(0, title.length()) > 15) title = title.substring(0, title.offsetByCodePoints(0, 14)) + "…";
-        strip.setText("~/" + title + " · Sayfa " + (book.lastPageIndex + 1) + "/" + book.pages.size()
-            + " · " + editor.words() + " kelime · " + Math.round(size) + "pt · " + saves.state);
-        bar.highlight(book.page().lines.get(book.lastCursorParagraphIndex));
+        fitStatus();
     }
 
     void dirty() {
@@ -157,15 +190,6 @@ public class WriterActivity extends AppCompatActivity {
         if (type) keyboard(editor.current());
     }
 
-    void complete(Book target) {
-        Status previous = target.status;
-        target.status = Status.COMPLETED;
-        if (!saves.save(target)) { target.status = previous; return; }
-        if (book == target) desk();
-        else library.refresh();
-        note("Kitap tamamlandı ✓");
-    }
-
     void resume(Book target) {
         Status previous = target.status;
         target.status = Status.ACTIVE;
@@ -181,13 +205,13 @@ public class WriterActivity extends AppCompatActivity {
         }
     }
 
-    private void go(int index) {
+    void go(int index) {
         if (index < 0 || index >= book.pages.size()) { note("Sayfa yok"); return; }
         if (index != book.lastPageIndex) open(book, index, 0, false);
         note("Sayfa " + (book.lastPageIndex + 1));
     }
 
-    private void addPage(String chapter) {
+    void addPage(String chapter) {
         if (!saves.flush()) return;
         Page page = new Page();
         int next = book.lastPageIndex + 1;
@@ -209,7 +233,7 @@ public class WriterActivity extends AppCompatActivity {
             if (book.pages.isEmpty()) book.pages.add(new Page());
             book.position(book.lastPageIndex, 0, 0);
             editor.bind(book);
-            saves.save(book);
+            if (saves.save(book)) note("Sayfa silindi");
         });
     }
 
@@ -224,33 +248,88 @@ public class WriterActivity extends AppCompatActivity {
 
     private final Runnable savePrefs = () -> prefs.edit().putFloat("size", size).putBoolean("hyphens", hyphens).apply();
 
+    private boolean locked() {
+        if (book.status != Status.COMPLETED) return false;
+        note("Düzenlemek için 'devam' yaz");
+        return true;
+    }
+
     void key(int index) {
-        if (book == null) { note("Önce kitap açın"); return; }
-        switch (index) {
-            case 0: go(book.lastPageIndex - 1); break;
-            case 1: go(book.lastPageIndex + 1); break;
-            case 2: addPage(null); break;
-            case 3: addPage(""); break;
-            case 4: editor.format(Align.J); break;
-            case 5: editor.undo(false); break;
-            case 6: editor.undo(true); break;
-            case 7: editor.format(null); break;
-            case 8: editor.insert(false); break;
-            case 9: editor.insert(true); break;
-            case 10: editor.format(Align.L); break;
-            case 11: editor.format(Align.C); break;
-            case 12: editor.format(Align.R); break;
-            case 13:
-                dialog(book.title).setPositiveButton("Duraklat", (d,i) -> pauseBook())
-                    .setNeutralButton("Kitabı Bitir", (d,i) -> complete(book))
-                    .setNegativeButton("İptal", null).show();
-                break;
-        }
+        TertapKeyAction item = bar.at(index);
+        if (book == null && item != TertapKeyAction.COMMAND) { note("Önce kitap açın"); return; }
+        if (item.edits && locked()) return;
+        item.action.run(this);
     }
 
     AlertDialog.Builder dialog(String title) {
-        return new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-            .setCustomTitle(library.label(title, 17));
+        return new AlertDialog.Builder(this, R.style.TerminalDialog) {
+            @Override public AlertDialog create() {
+                AlertDialog dialog = super.create();
+                dialog.setOnShowListener(d -> {
+                    for (int id : new int[]{AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE,
+                            AlertDialog.BUTTON_NEUTRAL}) {
+                        Button action = dialog.getButton(id);
+                        if (action == null) continue;
+                        action.setTextColor(Color.WHITE);
+                        action.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
+                    }
+                });
+                return dialog;
+            }
+        }.setCustomTitle(library.label(title, 17));
+    }
+
+    LinearLayout form() {
+        LinearLayout form = new LinearLayout(new ContextThemeWrapper(this, R.style.TerminalDialog));
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(12), 0, dp(12), 0);
+        return form;
+    }
+
+    ScrollView scroll(View child) {
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(child, -1, -2);
+        return scroll;
+    }
+
+    EditText field(LinearLayout form, String title, String value) {
+        TextView label = library.label(title, 13);
+        label.setMinHeight(0);
+        label.setPadding(0, dp(8), 0, 0);
+        form.addView(label);
+        EditText input = new EditText(form.getContext());
+        input.setId(View.generateViewId());
+        label.setLabelFor(input.getId());
+        input.setSingleLine();
+        input.setTextColor(Color.WHITE);
+        input.setTypeface(android.graphics.Typeface.MONOSPACE);
+        input.setText(value);
+        form.addView(input, -1, -2);
+        return input;
+    }
+
+    void jump() {
+        LinearLayout form = form();
+        EditText input = field(form, "Sayfa (1–" + book.pages.size() + ")", "");
+        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        AlertDialog dialog = dialog("Sayfaya Git").setView(scroll(form))
+            .setPositiveButton("Git", null).setNegativeButton("İptal", null).create();
+        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        dialog.show();
+        input.requestFocus();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            int number;
+            try { number = Integer.parseInt(input.getText().toString()); }
+            catch (NumberFormatException e) { number = 0; }
+            if (number < 1 || number > book.pages.size()) { input.setError("Geçersiz sayfa"); return; }
+            dialog.dismiss();
+            go(number - 1);
+        });
+        input.setOnEditorActionListener((v, action, event) -> {
+            if (event == null || event.getAction() == KeyEvent.ACTION_DOWN)
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            return true;
+        });
     }
 
     void confirm(String message, Runnable action) {
@@ -259,10 +338,9 @@ public class WriterActivity extends AppCompatActivity {
 
     private void settings() {
         drawer.closeDrawers();
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout box = form();
         TextView label = library.label(Math.round(size) + "pt", 15);
-        SeekBar slider = new SeekBar(this);
+        SeekBar slider = new SeekBar(box.getContext());
         slider.setMax(22);
         slider.setProgress(Math.round(size) - 10);
         slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -270,20 +348,38 @@ public class WriterActivity extends AppCompatActivity {
             public void onStartTrackingTouch(SeekBar s) {}
             public void onStopTrackingTouch(SeekBar s) {}
         });
-        CheckBox check = new CheckBox(this);
+        CheckBox check = new CheckBox(box.getContext());
         check.setText("Türkçe tireleme");
         check.setTextColor(Color.WHITE);
         check.setChecked(hyphens);
         box.addView(label);
         box.addView(slider, -1, -2);
         box.addView(check);
-        dialog("Yazma ayarları").setView(box).setPositiveButton("Tamam",
-            (d,i) -> zoom(slider.getProgress() + 10, check.isChecked())).setNegativeButton("İptal", null).show();
+        EditText author = field(box, "Varsayılan yazar adı", prefs.getString("defaultAuthor", ""));
+        box.addView(library.label("14. Tuş", 14));
+        RadioGroup choices = new RadioGroup(box.getContext());
+        for (TertapKeyAction action : TertapKeyAction.CHOICES) {
+            RadioButton radio = new RadioButton(box.getContext());
+            radio.setId(View.generateViewId());
+            radio.setTextColor(Color.WHITE);
+            radio.setTypeface(android.graphics.Typeface.MONOSPACE);
+            radio.setText(action.label + (action == TertapKeyAction.DIVIDER ? "  Sahne ayracı" :
+                action == TertapKeyAction.JUMP ? "  Sayfaya git" : "  Komut kutusu"));
+            choices.addView(radio);
+            radio.setChecked(action == bar.at(13));
+            radio.setOnClickListener(v -> bar.lastKey(action));
+        }
+        box.addView(choices);
+        dialog("Yazma ayarları").setView(scroll(box)).setPositiveButton("Tamam", (d,i) -> {
+            prefs.edit().putString("defaultAuthor", author.getText().toString().trim()).apply();
+            zoom(slider.getProgress() + 10, check.isChecked());
+            note("Ayarlar kaydedildi");
+        }).show();
     }
 
     private void message(String title, String text) {
         ScrollView box = new ScrollView(this);
-        box.setBackgroundColor(Color.BLACK);
+        box.setBackgroundColor(0xff0d0d0d);
         box.addView(library.label(text, 14));
         dialog(title).setView(box).setPositiveButton("Tamam", null).show();
     }
@@ -293,7 +389,7 @@ public class WriterActivity extends AppCompatActivity {
         long chars = 0;
         for (Page page : book.pages) for (Paragraph p : page.lines)
             chars += p.text.codePointCount(0, p.text.length());
-        message(book.title, (book.status == Status.ACTIVE ? "Etkin" : "Tamamlandı ✓") +
+        message(book.title, "Yazar • " + (book.author.isEmpty() ? "—" : book.author) + "\n" + (book.status == Status.ACTIVE ? "Etkin" : "Tamamlandı ✓") +
             "\n" + book.pages.size() + " sayfa · " + editor.words() + " kelime\n" + chars +
             " karakter\nYaklaşık " + ((editor.words() + 249) / 250) + " roman sayfası\nSon kayıt " +
             java.text.DateFormat.getDateTimeInstance().format(new Date(book.updatedAt)));
@@ -309,8 +405,15 @@ public class WriterActivity extends AppCompatActivity {
         String arg = parts.length == 2 ? parts[1].trim() : "";
         try {
             switch (cmd) {
+                case "rehber":
+                    Book guide = library.guide();
+                    if (guide != null) {
+                        open(guide, -1, 0, false);
+                        if (book == guide) note("Tertap Rehberi açıldı");
+                    }
+                    return;
                 case "yardim":
-                    message("Komutlar", "duraklat (kapat)\nbitir · devam\nsayfa N · sayfa sil\nbölüm başlık\npunto 10–32\ntireleme aç / kapat\nad yeni ad\nbilgi · yardım");
+                    message("Komutlar", "duraklat (kapat)\nbitir · devam\nsayfa · sayfa N · sayfa sil\nbölüm başlık\npunto 10–32\ntireleme aç / kapat\nad yeni ad · yazar ad\nrehber · bilgi · yardım");
                     return;
                 case "punto":
                     int n = Integer.parseInt(arg);
@@ -334,19 +437,25 @@ public class WriterActivity extends AppCompatActivity {
             if (book == null) { note("Önce kitap açın"); return; }
             switch (cmd) {
                 case "kapat": case "duraklat": pauseBook(); return;
-                case "bitir": complete(book); return;
+                case "bitir": if (!locked()) library.metadata(book, true); return;
                 case "devam": resume(book); return;
                 case "sayfa":
-                    if (normalize(arg).equals("sil")) deletePage();
+                    if (arg.isEmpty()) jump();
+                    else if (normalize(arg).equals("sil")) { if (!locked()) deletePage(); }
                     else go(Integer.parseInt(arg) - 1);
                     return;
                 case "bolum":
+                    if (locked()) return;
                     if (arg.isEmpty()) note("Bölüm adı gerekli");
                     else { addPage(arg); note("Bölüm eklendi"); }
                     return;
                 case "ad":
                     if (arg.isEmpty()) note("Kitap adı gerekli");
-                    else library.rename(book, arg);
+                    else if (library.update(book, arg, book.author, false)) note("Ad değiştirildi");
+                    return;
+                case "yazar":
+                    if (arg.isEmpty()) note("Yazar adı gerekli");
+                    else if (library.update(book, book.title, arg, false)) note("Yazar kaydedildi");
                     return;
                 case "bilgi": info(); return;
                 default: note("Komutlar için yardım yazın");

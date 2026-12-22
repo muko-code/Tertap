@@ -19,18 +19,54 @@
             android:id="@+id/drawer_layout"
             android:layout_width="match_parent"
             android:layout_alignParentTop="true"
-            android:layout_above="@+id/writer_status"
+            android:layout_above="@+id/terminal_toolbar_view_pager"
             android:layout_height="match_parent">
 
-            <FrameLayout
-                android:id="@+id/terminal_view"
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:background="#000000" />
+                android:orientation="vertical"
+                android:background="#000000">
+
+                <FrameLayout
+                    android:id="@+id/terminal_view"
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1" />
+
+                <LinearLayout
+                    android:id="@+id/status_row"
+                    android:layout_width="match_parent"
+                    android:layout_height="24dp"
+                    android:gravity="center_vertical"
+                    android:paddingLeft="4dp"
+                    android:paddingRight="4dp"
+                    android:background="#101010">
+                    <TextView
+                        android:id="@+id/status_title"
+                        android:layout_width="0dp"
+                        android:layout_weight="1"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="monospace"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:textSize="10sp"
+                        android:textColor="#CCCCCC" />
+                    <TextView
+                        android:id="@+id/writer_status"
+                        android:layout_width="wrap_content"
+                        android:layout_height="match_parent"
+                        android:gravity="center_vertical"
+                        android:fontFamily="monospace"
+                        android:maxLines="1"
+                        android:textSize="10sp"
+                        android:textColor="#CCCCCC" />
+                </LinearLayout>
+            </LinearLayout>
 
             <LinearLayout
                 android:id="@+id/left_drawer"
-                android:layout_width="300dp"
+                android:layout_width="240dp"
                 android:layout_height="match_parent"
                 android:layout_gravity="start"
                 android:choiceMode="singleChoice"
@@ -38,7 +74,7 @@
                 android:dividerHeight="0dp"
                 android:descendantFocusability="blocksDescendants"
                 android:orientation="vertical"
-                android:background="#080808">
+                android:background="#000000">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -61,6 +97,8 @@
                     android:layout_gravity="top"
                     android:layout_weight="1"
                     android:choiceMode="singleChoice"
+                    android:divider="#282828"
+                    android:dividerHeight="1dp"
                     android:longClickable="true" />
 
                 <LinearLayout
@@ -71,47 +109,39 @@
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/toggle_keyboard_button"
-                        style="?android:attr/buttonBarButtonStyle"
-                        android:layout_width="match_parent"
+                        style="@style/TermuxActivity.Drawer.ButtonBarStyle.Dark"
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
                         android:textColor="#FFFFFF"
                         android:fontFamily="monospace"
-                        android:backgroundTint="#171717"
+                        android:maxLines="1"
+                        android:paddingLeft="2dp"
+                        android:paddingRight="2dp"
+                        android:textSize="13sp"
+                        app:backgroundTint="@android:color/transparent"
                         android:text="KLAVYE" />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/new_session_button"
-                        style="?android:attr/buttonBarButtonStyle"
-                        android:layout_width="match_parent"
+                        style="@style/TermuxActivity.Drawer.ButtonBarStyle.Dark"
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
                         android:textColor="#FFFFFF"
                         android:fontFamily="monospace"
-                        android:backgroundTint="#171717"
+                        android:maxLines="1"
+                        android:paddingLeft="2dp"
+                        android:paddingRight="2dp"
+                        android:textSize="13sp"
+                        app:backgroundTint="@android:color/transparent"
                         android:text="YENİ KİTAP" />
                 </LinearLayout>
             </LinearLayout>
 
         </androidx.drawerlayout.widget.DrawerLayout>
 
-        <TextView
-            android:id="@id/writer_status"
-            android:layout_width="match_parent"
-            android:layout_height="24dp"
-            android:layout_above="@+id/terminal_toolbar_view_pager"
-            android:fontFamily="monospace"
-            android:gravity="center_vertical"
-            android:paddingHorizontal="4dp"
-            android:singleLine="true"
-            android:textColor="#ACB9C0"
-            android:background="#101214"
-            app:autoSizeTextType="uniform"
-            app:autoSizeMinTextSize="7sp"
-            app:autoSizeMaxTextSize="12sp"
-            app:autoSizeStepGranularity="1sp" />
-
-        <androidx.viewpager.widget.ViewPager
+        <com.termux.app.tertap.CommandPager
             android:id="@+id/terminal_toolbar_view_pager"
             android:visibility="visible"
             android:layout_width="match_parent"

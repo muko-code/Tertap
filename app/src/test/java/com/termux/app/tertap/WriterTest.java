@@ -20,6 +20,7 @@ public class WriterTest {
     private Book b;
 
     @Before public void create() {
+        RuntimeEnvironment.getApplication().getSharedPreferences("writer", 0).edit().putBoolean("guideSeen", true).commit();
         controller = Robolectric.buildActivity(TertapActivity.class).setup();
         activity = controller.get();
         b = new Book("İlk kitap");
@@ -33,7 +34,8 @@ public class WriterTest {
     @Test public void splitJoinUndo() {
         TertapParagraphEditText edit = activity.editor.current();
         edit.append("abcç");
-        activity.key(11);
+        activity.key(12);
+        activity.key(12);
         activity.key(7);
         edit.setSelection(2);
         edit.getText().insert(2, "\n");
@@ -78,6 +80,9 @@ public class WriterTest {
         activity.command("sayfa 1");
         assertEquals(0, b.lastPageIndex);
         activity.command("bitir");
+        assertSame(b, activity.book);
+        org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+            .getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
         assertNull(activity.book);
         assertEquals(Status.COMPLETED, b.status);
         activity.open(b, -1, 0, false);
@@ -150,11 +155,81 @@ public class WriterTest {
         }
         if (android.os.Build.VERSION.SDK_INT >= 26) {
             assertEquals(Layout.JUSTIFICATION_MODE_INTER_WORD, edit.getJustificationMode());
-            activity.key(10);
+            activity.key(12);
             assertEquals(Layout.JUSTIFICATION_MODE_NONE, edit.getJustificationMode());
         }
         edit.append("Deneme");
         activity.key(7);
         assertTrue(b.page().lines.get(0).indent);
+    }
+
+    @Test public void keyHistoryAndDivider() {
+        activity.editor.current().append("Göl");
+        activity.key(4);
+        assertEquals("## Göl", b.page().lines.get(0).text);
+        activity.key(4);
+        assertEquals("Göl", b.page().lines.get(0).text);
+        activity.key(10);
+        activity.key(11);
+        assertEquals("Göl'…", b.page().lines.get(0).text);
+        activity.key(5);
+        assertEquals("Göl'", b.page().lines.get(0).text);
+        activity.key(6);
+        activity.key(13);
+        assertEquals(3, b.page().lines.size());
+        assertEquals(Type.DIVIDER, b.page().lines.get(1).type);
+        assertEquals(Align.C, b.page().lines.get(1).align);
+        assertEquals(2, b.lastCursorParagraphIndex);
+        activity.key(13);
+        assertEquals(4, b.page().lines.size());
+        assertEquals(Type.DIVIDER, b.page().lines.get(2).type);
+        assertEquals(Align.J, b.page().lines.get(3).align);
+        activity.key(5);
+        assertEquals(3, b.page().lines.size());
+    }
+
+    @Test public void lockedNavigationAndCommands() {
+        activity.key(2);
+        b.status = Status.COMPLETED;
+        activity.open(b, 0, 0, false);
+        assertNull(activity.editor.current().getKeyListener());
+        for (int i = 2; i < 14; i++) activity.key(i);
+        activity.command("bölüm Yeni");
+        activity.command("sayfa sil");
+        assertEquals(2, b.pages.size());
+        assertEquals(1, b.page().lines.size());
+        assertEquals("", b.page().lines.get(0).text);
+        assertEquals(Align.J, b.page().lines.get(0).align);
+        activity.key(1);
+        assertEquals(1, b.lastPageIndex);
+        activity.bar.lastKey(TertapKeyAction.COMMAND);
+        activity.key(13);
+        assertEquals(1, activity.bar.pager.getCurrentItem());
+        activity.command("devam");
+        assertNotNull(activity.editor.current().getKeyListener());
+        activity.command("yazar Deniz");
+        assertEquals("Deniz", activity.prefs.getString("defaultAuthor", ""));
+        assertEquals("Deniz", b.snapshot().author);
+    }
+
+    @Test public void guideAndDrawer() {
+        activity.prefs.edit().remove("guideSeen").commit();
+        Book guide = activity.library.firstGuide();
+        assertNotNull(guide);
+        assertNull(activity.library.firstGuide());
+        activity.command("rehber");
+        assertSame(guide, activity.book);
+        assertEquals(3, guide.pages.size());
+        assertEquals("Tertap", guide.author);
+        android.widget.ListView list = activity.findViewById(com.termux.R.id.terminal_sessions_list);
+        activity.library.refresh();
+        assertEquals(1, list.getCount());
+        android.view.ViewGroup row = (android.view.ViewGroup) list.getAdapter().getView(0, null, list);
+        row.getChildAt(1).performClick();
+        assertEquals(4, list.getCount());
+        assertTrue(list.performItemClick(row, 2, 2));
+        assertEquals(1, guide.lastPageIndex);
+        activity.command("rehber");
+        assertSame(guide, activity.book);
     }
 }

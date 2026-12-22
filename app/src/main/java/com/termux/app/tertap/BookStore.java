@@ -20,7 +20,7 @@ final class BookStore {
             }
             pages.put(new JSONObject().put("id", page.id).put("paragraphs", lines));
         }
-        return new JSONObject().put("id", b.id).put("title", b.title).put("status", b.status.name())
+        return new JSONObject().put("id", b.id).put("title", b.title).put("author", b.author).put("status", b.status.name())
             .put("lastPageIndex", b.lastPageIndex).put("lastCursorParagraphIndex", b.lastCursorParagraphIndex)
             .put("lastCursorOffset", b.lastCursorOffset).put("createdAt", b.createdAt)
             .put("updatedAt", b.updatedAt).put("pages", pages);
@@ -28,6 +28,7 @@ final class BookStore {
 
     static Book decode(JSONObject json) throws JSONException {
         Book b = new Book(json.getString("id"), json.getString("title"));
+        b.author = json.optString("author", "");
         b.status = Status.valueOf(json.getString("status"));
         b.createdAt = json.getLong("createdAt");
         b.updatedAt = json.getLong("updatedAt");

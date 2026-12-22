@@ -1,0 +1,16 @@
+<resources>
+    <style name="TerminalDialog" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/terminal_dialog</item>
+        <item name="android:colorBackground">#0D0D0D</item>
+        <item name="android:colorAccent">#FFFFFF</item>
+        <item name="android:textColorPrimary">#FFFFFF</item>
+        <item name="android:textColorSecondary">#FFFFFF</item>
+        <item name="android:fontFamily">monospace</item>
+        <item name="android:buttonBarButtonStyle">@style/TerminalAction</item>
+    </style>
+    <style name="TerminalAction" parent="@android:style/Widget.Material.Button.Borderless">
+        <item name="android:textColor">#FFFFFF</item>
+        <item name="android:fontFamily">monospace</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+</resources>

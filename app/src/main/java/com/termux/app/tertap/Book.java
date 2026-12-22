@@ -10,6 +10,7 @@ final class Book {
 
     final String id;
     String title;
+    String author = "";
     Status status = Status.ACTIVE;
     int lastPageIndex, lastCursorParagraphIndex, lastCursorOffset;
     long createdAt = System.currentTimeMillis(), updatedAt = createdAt;
@@ -36,6 +37,7 @@ final class Book {
     Book snapshot() {
         Book copy = new Book(id, title);
         copy.status = status;
+        copy.author = author;
         copy.createdAt = createdAt;
         copy.updatedAt = updatedAt;
         for (Page p : pages) copy.pages.add(new Page(p.id, p.lines));
