@@ -1,0 +1,10 @@
+hyph-tr.pat.txt — Turkish hyphenation patterns, unchanged (hyph-utf8)
+Copyright (C) 1987 Pierre A. MacKay, 2008, 2011 TUG
+Pierre A. MacKay, H. Turgut Uyar, S. Ekin Kocabas, Mojca Miklavec
+LaTeX Project Public License version 1 or later
+https://www.latex-project.org/lppl/lppl-1-0.html
+Source: https://raw.githubusercontent.com/hyphenation/tex-hyphen/5684c0f51c0b81133db2efbe60a408b4155a3ff5/hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-tr.pat.txt
+Licence and credits: https://raw.githubusercontent.com/hyphenation/tex-hyphen/5684c0f51c0b81133db2efbe60a408b4155a3ff5/hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-tr.tex
+
+Tertap applies the requested word exception elek-trik separately.
+It is not part of the upstream table.

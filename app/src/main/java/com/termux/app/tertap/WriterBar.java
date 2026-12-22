@@ -31,8 +31,11 @@ final class WriterBar extends PagerAdapter {
         pager.setAdapter(this);
         pager.addOnPageChangeListener(new ViewPager.SimpleOnPageChangeListener() {
             @Override public void onPageSelected(int index) {
-                if (index == 1 && input != null) owner.keyboard(input);
-                else if (owner.book != null && owner.book.status == Status.ACTIVE) owner.editor.current().requestFocus();
+                if (index == 1 && input != null) {
+                    owner.editor.deactivate();
+                    owner.keyboard(input);
+                }
+                else if (owner.editor.current() != null) owner.editor.current().requestFocus();
                 else if (input != null) {
                     input.clearFocus();
                     owner.hideKeyboard();

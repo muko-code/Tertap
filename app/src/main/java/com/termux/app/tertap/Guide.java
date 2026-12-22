@@ -12,7 +12,7 @@ final class Guide {
         page(book, "Tertap'a Hoş Geldin",
             "Bu kitap senin deneme alanın. Bir cümleyi değiştir, bir satır ekle. Yazmayı bıraktığında Tertap kendiliğinden kaydeder. Alttaki şeritte Kaydedildi yazısını görebilirsin.",
             "Her sayfa istediğin kadar uzayan bir kart. +SYF yeni kart açar. ‹ ÖNC ve SONR › ile kartlar arasında dolaşabilirsin.",
-            "İki parmağını açıp kapatarak yazıyı büyüt ya da küçült. Sözcükler ekrana yeniden yerleşir. Türkçe tirelemeyi destekleyen cihazlarda satır sonundaki heceler otomatik ayrılır. Kitabın metni değişmez.",
+            "İki parmağını açıp kapatarak yazıyı büyüt ya da küçült. Sözcükler ekrana yeniden yerleşir. Tertap'ın yerleşik Türkçe heceleme motoru satır sonundaki sözcükleri TDK kurallarına göre otomatik ayırır. Kitabın metni değişmez.",
             "İstasyonun karşısındaki küçük kırtasiyenin kepenkleri henüz açılmamıştı. Çantamdan çıkardığım defterin arasına sıkıştırdığım bileti görünce, yolculuğumuz boyunca karşılaşabileceğimiz insanları düşündüm. Belki bütün hikâyeyi pencereden dışarıya bakan o sessiz yolcunun gözlerinden anlatabilirdim. Tren yaklaşırken defterimi dizlerimin üzerine yerleştirdim ve ilk cümleyi yazdım.");
         page(book, "Tuşlar ve Biçimlendirme",
             "İki sırada yedişer tuş var. # BLM yeni bir kartta ortalı bölüm başlığı açar. ## bulunduğun paragrafı alt başlığa çevirir. Yeniden dokunursan gövde metnine döner.",

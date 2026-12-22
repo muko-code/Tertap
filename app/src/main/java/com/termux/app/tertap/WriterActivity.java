@@ -41,7 +41,9 @@ public class WriterActivity extends AppCompatActivity {
         ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
             Insets pad = insets.getInsets(WindowInsetsCompat.Type.systemBars() |
                 WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.ime());
-            ime = insets.isVisible(WindowInsetsCompat.Type.ime());
+            boolean visible = insets.isVisible(WindowInsetsCompat.Type.ime());
+            if (ime && !visible && editor != null) editor.deactivate();
+            ime = visible;
             v.setPadding(pad.left, pad.top, pad.right, pad.bottom);
             return insets;
         });
@@ -86,7 +88,7 @@ public class WriterActivity extends AppCompatActivity {
             drawer.closeDrawers();
             if (ime) hideKeyboard();
             else if (bar.pager.getCurrentItem() == 1) keyboard(bar.input);
-            else if (book != null && book.status == Status.ACTIVE) keyboard(editor.current());
+            else if (book != null && book.status == Status.ACTIVE) keyboard(editor.activate());
             else bar.pager.setCurrentItem(1);
         });
         Book previous = library.firstGuide();
@@ -187,7 +189,8 @@ public class WriterActivity extends AppCompatActivity {
         editor.bind(book);
         if (page >= 0) saves.save(book);
         status();
-        if (type) keyboard(editor.current());
+        if (type) keyboard(editor.activate());
+        else hideKeyboard();
     }
 
     void resume(Book target) {
@@ -223,7 +226,7 @@ public class WriterActivity extends AppCompatActivity {
         book.position(next, page.lines.size() - 1, chapter != null && chapter.isEmpty() ? 2 : 0);
         editor.bind(book);
         saves.save(book);
-        keyboard(editor.current());
+        keyboard(editor.activate());
     }
 
     private void deletePage() {
@@ -258,7 +261,11 @@ public class WriterActivity extends AppCompatActivity {
         TertapKeyAction item = bar.at(index);
         if (book == null && item != TertapKeyAction.COMMAND) { note("Önce kitap açın"); return; }
         if (item.edits && locked()) return;
+        boolean passive = item.edits && editor.current() == null &&
+            item != TertapKeyAction.PAGE && item != TertapKeyAction.CHAPTER;
+        if (passive) editor.activate();
         item.action.run(this);
+        if (passive) editor.deactivate();
     }
 
     AlertDialog.Builder dialog(String title) {

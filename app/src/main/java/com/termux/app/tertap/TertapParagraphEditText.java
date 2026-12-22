@@ -24,11 +24,15 @@ public final class TertapParagraphEditText extends EditText {
     private final LeadingMarginSpan.Standard margin;
     private final Divider divider = new Divider();
 
-    TertapParagraphEditText(Context context, Paragraph p, float size, boolean hyphens, Host listener) {
+    TertapParagraphEditText(Context context, Paragraph p, float size, Host listener) {
         super(context);
         setSaveEnabled(false);
         setBackground(null);
-        int dp = Math.round(getResources().getDisplayMetrics().density * 24);
+        int dp = HyphenatedParagraphView.margin(context);
+        setIncludeFontPadding(false);
+        setMinHeight(0);
+        setLineSpacing(0, 1);
+        setLetterSpacing(0);
         margin = new LeadingMarginSpan.Standard(dp, 0);
         setPadding(0, dp / 8, 0, dp / 8);
         setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE |
@@ -50,7 +54,7 @@ public final class TertapParagraphEditText extends EditText {
             return null;
         }});
         getText().append(p.text);
-        style(p, size, hyphens);
+        style(p, size);
         host = listener;
         setOnFocusChangeListener((v, focused) -> { if (focused) listener.cursor(this); });
         addTextChangedListener(new TextWatcher() {
@@ -69,18 +73,17 @@ public final class TertapParagraphEditText extends EditText {
         });
     }
 
-    void style(Paragraph p, float size, boolean hyphens) {
+    void style(Paragraph p, float size) {
         boolean h1 = p.type == Type.H1, h2 = p.type == Type.H2;
-        setTextSize(size * (h1 ? 1.6f : h2 ? 1.25f : 1f));
-        setTypeface(Typeface.MONOSPACE, h1 || h2 ? Typeface.BOLD : Typeface.NORMAL);
+        setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, HyphenatedParagraphView.pixels(getContext(), p.type, size));
+        setTypeface(HyphenatedParagraphView.face(p.type));
         setTextColor(h1 || h2 ? Color.WHITE : 0xffe0e0e0);
         Align align = p.type == Type.DIVIDER ? Align.C : p.align;
         setGravity(Gravity.TOP | (align == Align.C ? Gravity.CENTER_HORIZONTAL :
             align == Align.R ? Gravity.RIGHT : Gravity.LEFT));
         if (Build.VERSION.SDK_INT >= 23) {
-            setBreakStrategy(Layout.BREAK_STRATEGY_HIGH_QUALITY);
-            setHyphenationFrequency(hyphens ? Layout.HYPHENATION_FREQUENCY_FULL :
-                Layout.HYPHENATION_FREQUENCY_NONE);
+            setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE);
+            setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE);
         }
         if (Build.VERSION.SDK_INT >= 26) {
             setJustificationMode(align == Align.J ? Layout.JUSTIFICATION_MODE_INTER_WORD :

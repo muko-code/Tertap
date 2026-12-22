@@ -25,6 +25,8 @@ public class WriterTest {
         activity = controller.get();
         b = new Book("İlk kitap");
         activity.open(b, -1, 0, false);
+        assertNull(activity.editor.current());
+        activity.editor.activate();
     }
 
     @After public void close() {
@@ -123,7 +125,8 @@ public class WriterTest {
         activity.key(6);
         assertEquals(3, b.page().lines.size());
         activity.key(1);
-        assertEquals("dört", activity.editor.current().getText().toString());
+        assertNull(activity.editor.current());
+        assertEquals("dört", activity.editor.activate().getText().toString());
     }
 
     @Test public void atomicStorageAndCursor() throws Exception {
@@ -150,8 +153,8 @@ public class WriterTest {
         TertapParagraphEditText edit = activity.editor.current();
         assertEquals("tr", edit.getTextLocale().getLanguage());
         if (android.os.Build.VERSION.SDK_INT >= 23) {
-            assertEquals(Layout.BREAK_STRATEGY_HIGH_QUALITY, edit.getBreakStrategy());
-            assertEquals(Layout.HYPHENATION_FREQUENCY_FULL, edit.getHyphenationFrequency());
+            assertEquals(Layout.BREAK_STRATEGY_SIMPLE, edit.getBreakStrategy());
+            assertEquals(Layout.HYPHENATION_FREQUENCY_NONE, edit.getHyphenationFrequency());
         }
         if (android.os.Build.VERSION.SDK_INT >= 26) {
             assertEquals(Layout.JUSTIFICATION_MODE_INTER_WORD, edit.getJustificationMode());
@@ -192,7 +195,8 @@ public class WriterTest {
         activity.key(2);
         b.status = Status.COMPLETED;
         activity.open(b, 0, 0, false);
-        assertNull(activity.editor.current().getKeyListener());
+        assertNull(activity.editor.current());
+        assertNull(activity.editor.activate());
         for (int i = 2; i < 14; i++) activity.key(i);
         activity.command("bölüm Yeni");
         activity.command("sayfa sil");
@@ -231,5 +235,39 @@ public class WriterTest {
         assertEquals(1, guide.lastPageIndex);
         activity.command("rehber");
         assertSame(guide, activity.book);
+    }
+    @Test public void passiveRowsAndRawHistory() throws Exception {
+        String text = "Bir kırtasiyenin karşısındaki ağaç";
+        activity.editor.current().append(text + "\n" + text);
+        android.view.ViewGroup rows = (android.view.ViewGroup) activity.editor.scroll.getChildAt(0);
+        assertTrue(rows.getChildAt(0) instanceof HyphenatedParagraphView);
+        assertTrue(rows.getChildAt(1) instanceof TertapParagraphEditText);
+        activity.editor.deactivate();
+        assertTrue(rows.getChildAt(1) instanceof HyphenatedParagraphView);
+        activity.zoom(32, true);
+        android.view.View view = rows.getChildAt(0);
+        view.measure(android.view.View.MeasureSpec.makeMeasureSpec(180, android.view.View.MeasureSpec.EXACTLY), 0);
+        view.layout(0, 0, 180, view.getMeasuredHeight());
+        view.draw(new android.graphics.Canvas());
+        activity.key(4);
+        assertNull(activity.editor.current());
+        assertEquals("## " + text, b.page().lines.get(1).text);
+        activity.key(5);
+        activity.key(7);
+        activity.key(12);
+        assertEquals(Align.L, b.page().lines.get(1).align);
+        assertTrue(b.page().lines.get(1).indent);
+        activity.key(13);
+        assertEquals(Type.DIVIDER, b.page().lines.get(2).type);
+        assertNull(activity.editor.current());
+        Book copy = BookStore.decode(BookStore.encode(b));
+        assertEquals(text, copy.page().lines.get(0).text);
+        assertEquals(text, copy.page().lines.get(1).text);
+        rows.getChildAt(0).performClick();
+        assertEquals(0, b.lastCursorParagraphIndex);
+        assertEquals(text, activity.editor.current().getText().toString());
+        rows.getChildAt(1).performClick();
+        assertTrue(rows.getChildAt(0) instanceof HyphenatedParagraphView);
+        assertEquals(1, b.lastCursorParagraphIndex);
     }
 }

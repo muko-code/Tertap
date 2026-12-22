@@ -1,44 +1,97 @@
 package com.termux.app.tertap.text;
 
-import java.util.ArrayList;
-import java.util.List;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
 
-/** UTF-16 offsets in the original word. No layout characters enter the manuscript. */
+/** Liang pattern trie. All public offsets count UTF-16 units in the original token. */
 public final class TurkishHyphenator {
-    private TurkishHyphenator() {}
-
-    private static boolean apostrophe(char c) {
-        return c == '\'' || c == '’' || c == 'ʼ';
+    private static final Locale TR = new Locale("tr", "TR");
+    private static final int MIN = 2;
+    private static final class Node {
+        final Map<Character, Node> children = new HashMap<>();
+        byte[] weights;
     }
 
-    public static boolean needsHyphen(String word, int offset) {
-        return !apostrophe(word.charAt(offset - 1));
+    private final Node root = new Node();
+
+    public TurkishHyphenator(InputStream input) throws IOException {
+        this(new InputStreamReader(input, StandardCharsets.UTF_8));
     }
 
-    public static List<Integer> syllables(String word) {
-        List<Integer> cuts = new ArrayList<>();
-        int previous = -1;
-        for (int i = 0; i < word.length(); i++) {
-            char c = word.charAt(i);
-            if (apostrophe(c)) {
-                if (i > 0 && i + 1 < word.length()) cuts.add(i + 1);
-                previous = -1;
-            } else if ("aeıioöuüâîûAEIİOÖUÜÂÎÛ".indexOf(c) >= 0) {
-                // A vowel in hiatus stands alone. Otherwise only the final consonant
-                // joins the next vowel, including across a compound boundary.
-                if (previous >= 0) cuts.add(Math.max(previous + 1, i - 1));
-                previous = i;
+    public TurkishHyphenator(Reader input) throws IOException {
+        BufferedReader reader = new BufferedReader(input);
+        String line;
+        while ((line = reader.readLine()) != null) {
+            int comment = line.indexOf('%');
+            if (comment >= 0) line = line.substring(0, comment);
+            for (String pattern : line.trim().split("\\s+")) {
+                if (!pattern.isEmpty()) add(pattern);
             }
         }
-        return cuts;
+        if (root.children.isEmpty()) throw new IOException("Empty hyphenation table");
     }
 
-    public static List<Integer> breaks(String word) {
+    private void add(String pattern) {
+        Node node = root;
+        int gap = 0;
+        byte[] weights = new byte[pattern.length() + 1];
+        for (int i = 0; i < pattern.length(); i++) {
+            char c = pattern.charAt(i);
+            if (c >= '0' && c <= '9') weights[gap] = (byte) (c - '0');
+            else {
+                Node child = node.children.get(c);
+                if (child == null) node.children.put(c, child = new Node());
+                node = child;
+                gap++;
+            }
+        }
+        if (node.weights == null) node.weights = new byte[gap + 1];
+        for (int i = 0; i <= gap; i++)
+            node.weights[i] = (byte) Math.max(node.weights[i], weights[i]);
+    }
+
+    private void match(String part, int base, List<Integer> result) {
+        String word = part.toLowerCase(TR);
+        // Explicit project exception, separate from TeX's unmodified elekt-rik.
+        if (word.equals("elektrik")) {
+            result.add(base + 4);
+            return;
+        }
+        String padded = "." + word + ".";
+        byte[] scores = new byte[padded.length() + 1];
+        for (int i = 0; i < padded.length(); i++) {
+            Node node = root;
+            for (int j = i; j < padded.length(); j++) {
+                node = node.children.get(padded.charAt(j));
+                if (node == null) break;
+                if (node.weights == null) continue;
+                for (int k = 0; k < node.weights.length; k++)
+                    scores[i+k] = (byte) Math.max(scores[i+k], node.weights[k]);
+            }
+        }
+        for (int cut = MIN; cut <= word.length() - MIN; cut++) {
+            if (scores[cut + 1] % 2 == 1) result.add(base + cut);
+        }
+    }
+
+    public List<Integer> breaks(String token) {
         List<Integer> result = new ArrayList<>();
-        for (int cut : syllables(word)) {
-            int left = cut - (needsHyphen(word, cut) ? 0 : 1);
-            if (left >= 2 && word.length() - cut >= 2) result.add(cut);
+        int i = 0;
+        while (i < token.length()) {
+            if (!Character.isLetterOrDigit(token.charAt(i))) { i++; continue; }
+            int start = i;
+            while (i < token.length() && Character.isLetterOrDigit(token.charAt(i))) i++;
+            if (i - start >= MIN * 2) match(token.substring(start, i), start, result);
+            if (i - start >= MIN && i + MIN < token.length() && !needsHyphen(token, i + 1)
+                    && Character.isLetter(token.charAt(i + 1)) && Character.isLetter(token.charAt(i + 2)))
+                result.add(i + 1);
         }
         return result;
+    }
+
+    public static boolean needsHyphen(String token, int offset) {
+        char c = token.charAt(offset - 1);
+        return c != '\'' && c != '’' && c != 'ʼ' && c != '-';
     }
 }
