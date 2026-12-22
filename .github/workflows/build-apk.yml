@@ -18,6 +18,9 @@ jobs:
           java-version: '17'
           cache: 'gradle'
       - run: ./gradlew :app:testDebugUnitTest --no-daemon
+      - name: Show failing assertions
+        if: failure()
+        run: grep -h -A 8 '<failure ' app/build/test-results/testDebugUnitTest/TEST-*.xml || true
       - name: Report tests
         run: grep -h "<testsuite " app/build/test-results/testDebugUnitTest/TEST-*.xml
       - run: ./gradlew :app:assembleDebug --no-daemon

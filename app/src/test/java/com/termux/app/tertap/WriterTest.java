@@ -135,5 +135,26 @@ public class WriterTest {
         assertEquals(1, restored.lastCursorParagraphIndex);
         assertEquals(2, restored.lastCursorOffset);
         assertEquals("gece", restored.page().lines.get(1).text);
+        restored.title = "Yeni ad";
+        store.write(restored);
+        assertEquals("Yeni ad", store.load(errors).get(0).title);
+    }
+
+    @Test @Config(sdk = {21, 33})
+    public void platformSettings() {
+        TertapParagraphEditText edit = activity.editor.current();
+        assertEquals("tr", edit.getTextLocale().getLanguage());
+        if (android.os.Build.VERSION.SDK_INT >= 23) {
+            assertEquals(Layout.BREAK_STRATEGY_HIGH_QUALITY, edit.getBreakStrategy());
+            assertEquals(Layout.HYPHENATION_FREQUENCY_FULL, edit.getHyphenationFrequency());
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            assertEquals(Layout.JUSTIFICATION_MODE_INTER_WORD, edit.getJustificationMode());
+            activity.key(10);
+            assertEquals(Layout.JUSTIFICATION_MODE_NONE, edit.getJustificationMode());
+        }
+        edit.append("Deneme");
+        activity.key(7);
+        assertTrue(b.page().lines.get(0).indent);
     }
 }

@@ -1,6 +1,5 @@
 package com.termux.app.tertap;
 
-import android.system.Os;
 import org.json.*;
 import java.io.*;
 import java.util.*;
@@ -81,7 +80,8 @@ final class BookStore {
             out.write(encode(b).toString().getBytes(StandardCharsets.UTF_8));
             out.getFD().sync();
         }
-        Os.rename(temp.getPath(), new File(dir, "book.json").getPath());
+        // Same-directory rename replaces the previous version atomically on Android.
+        if (!temp.renameTo(new File(dir, "book.json"))) throw new IOException("book.json rename");
     }
 
     boolean delete(Book book) {

@@ -18,7 +18,7 @@ public class TurkishHyphenatorTest {
         check("türk|çe");
         check("il|ko|kul");
         check("ba|şöğ|ret|men");
-        check("kar|şı|la|bi|le|ce|ği|miz");
+        check("kar|şı|la|şa|bi|le|ce|ği|miz");
         check("tren");
         check("prog|ram");
         check("KONT|ROL");
