@@ -1,0 +1,39 @@
+name: Tertap APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: 'gradle'
+      - run: ./gradlew :app:assembleDebug --no-daemon
+      - name: Verify universal APK and report size
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(app/build/outputs/apk/debug/*.apk)
+          test "${#files[@]}" -eq 1
+          apk="${files[0]}"
+          stat -c '%n (%s bytes)' "$apk"
+          unzip -Z1 "$apk" > "$RUNNER_TEMP/entries.txt"
+          if grep -Ei '\.so$|bootstrap.*\.zip$' "$RUNNER_TEMP/entries.txt"; then
+            exit 1
+          fi
+          mv "$apk" Tertap-debug.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Tertap-debug-apk
+          path: Tertap-debug.apk
+          if-no-files-found: error
