@@ -15,7 +15,6 @@
 
     <string name="app_name" translatable="false">Tertap</string>
     <string name="application_name">@string/app_name</string>
-    <string name="phase_one_ready" translatable="false">Tertap — 1. Aşama gövde hazır</string>
     <string name="shared_user_label">&TERMUX_APP_NAME; user</string>
 
 

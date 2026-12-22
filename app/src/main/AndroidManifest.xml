@@ -1,7 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Phase 1 has no IPC, background components or runtime permissions. -->
+    <!-- Tertap has no IPC, background components or runtime permissions. -->
     <permission tools:node="removeAll" />
     <uses-permission tools:node="removeAll" />
 

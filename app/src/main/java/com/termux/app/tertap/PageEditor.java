@@ -1,0 +1,179 @@
+package com.termux.app.tertap;
+
+import android.graphics.Rect;
+import android.os.SystemClock;
+import android.text.Layout;
+import android.view.View;
+import android.widget.LinearLayout;
+import java.util.*;
+import static com.termux.app.tertap.Book.*;
+
+final class PageEditor implements TertapParagraphEditText.Host {
+    final PageScroll scroll;
+    private final LinearLayout rows;
+    private final WriterActivity owner;
+    private final Map<String, History> histories = new LinkedHashMap<String, History>(16, .75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<String, History> entry) {
+            return size() > 8;
+        }
+    };
+    private Book book;
+    private History history;
+    private boolean binding;
+    private int words;
+
+    PageEditor(WriterActivity owner) {
+        this.owner = owner;
+        scroll = new PageScroll(owner, factor -> owner.zoom(owner.size * factor, owner.hyphens));
+        rows = new LinearLayout(owner);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        int pad = owner.dp(12);
+        rows.setPadding(pad, pad, pad, pad);
+        scroll.addView(rows, -1, -2);
+        rows.setOnClickListener(v -> {
+            if (book == null) return;
+            TertapParagraphEditText last = at(rows.getChildCount() - 1);
+            last.requestFocus();
+            last.setSelection(last.length());
+            owner.keyboard(last);
+        });
+        scroll.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
+            if (b != ob) reveal();
+        });
+    }
+
+    private TertapParagraphEditText at(int i) { return (TertapParagraphEditText) rows.getChildAt(i); }
+    TertapParagraphEditText current() { return book == null ? null : at(book.lastCursorParagraphIndex); }
+    private List<Paragraph> lines() { return book.page().lines; }
+    int words() { return words; }
+
+    private TertapParagraphEditText field(Paragraph p) {
+        return new TertapParagraphEditText(owner, p, owner.size, owner.hyphens, this);
+    }
+
+    void bind(Book target) {
+        binding = true;
+        if (target != book) histories.clear();
+        book = target;
+        rows.removeAllViews();
+        words = 0;
+        if (book != null) {
+            history = histories.get(book.page().id);
+            if (history == null) histories.put(book.page().id, history = new History());
+            for (Page page : book.pages) for (Paragraph p : page.lines) words += p.words;
+            for (Paragraph p : lines()) rows.addView(field(p), -1, -2);
+            scroll.scrollTo(0, 0);
+            focus(book.lastCursorParagraphIndex, book.lastCursorOffset);
+        }
+        binding = false;
+    }
+
+    private void focus(int row, int offset) {
+        book.position(book.lastPageIndex, row, offset);
+        TertapParagraphEditText edit = current();
+        edit.requestFocus();
+        edit.setSelection(book.lastCursorOffset);
+        reveal();
+    }
+
+    private final Runnable revealCursor = this::showCursor;
+    private void reveal() {
+        scroll.removeCallbacks(revealCursor);
+        scroll.post(revealCursor);
+    }
+
+    private void showCursor() {
+        TertapParagraphEditText edit = current();
+        if (edit == null || !edit.hasFocus() || edit.getLayout() == null) return;
+        Layout layout = edit.getLayout();
+        int line = layout.getLineForOffset(Math.max(0, edit.getSelectionStart()));
+        int top = edit.getTotalPaddingTop();
+        edit.requestRectangleOnScreen(new Rect(0, top + layout.getLineTop(line),
+            edit.getWidth(), top + layout.getLineBottom(line) + owner.dp(5)), true);
+    }
+
+    @Override public void cursor(TertapParagraphEditText edit) {
+        int row = rows.indexOfChild(edit);
+        if (binding || book == null || row < 0) return;
+        int offset = Math.max(0, edit.getSelectionStart());
+        if (book.lastCursorParagraphIndex != row || book.lastCursorOffset != offset) {
+            book.position(book.lastPageIndex, row, offset);
+            owner.dirty();
+        }
+        reveal();
+    }
+
+    private void record(boolean typing) { history.record(book, typing, SystemClock.uptimeMillis()); }
+
+    @Override public void changed(TertapParagraphEditText edit, String value, int before, int after) {
+        int row = rows.indexOfChild(edit);
+        if (binding || book == null || row < 0) return;
+        Paragraph old = lines().get(row);
+        book.position(book.lastPageIndex, row, before);
+        boolean split = value.indexOf('\n') >= 0;
+        record(!split);
+        if (split) {
+            String[] parts = value.split("\n", -1);
+            lines().set(row, new Paragraph(parts[0], old.align, old.indent));
+            int pos = row;
+            for (int i = 1; i < parts.length; i++) lines().add(++pos, new Paragraph(parts[i]));
+            book.position(book.lastPageIndex, pos, after - value.lastIndexOf('\n') - 1);
+            bind(book);
+        } else {
+            Paragraph p = new Paragraph(value, old.align, old.indent);
+            lines().set(row, p);
+            words += p.words - old.words;
+            book.position(book.lastPageIndex, row, after);
+            if (p.type != old.type) edit.style(p, owner.size, owner.hyphens);
+        }
+        owner.dirty();
+        reveal();
+    }
+
+    @Override public boolean join(TertapParagraphEditText field) {
+        int row = rows.indexOfChild(field);
+        if (binding || row <= 0 || book == null) return false;
+        record(false);
+        Paragraph first = lines().get(row - 1);
+        Paragraph second = lines().remove(row);
+        lines().set(row - 1, new Paragraph(first.text + second.text, first.align, first.indent));
+        book.position(book.lastPageIndex, row - 1, first.text.length());
+        bind(book);
+        owner.dirty();
+        return true;
+    }
+
+    void restyle() {
+        if (book == null) return;
+        for (int i = 0; i < lines().size(); i++) at(i).style(lines().get(i), owner.size, owner.hyphens);
+        reveal();
+    }
+
+    void format(Align align) {
+        int row = book.lastCursorParagraphIndex;
+        Paragraph p = lines().get(row);
+        record(false);
+        Paragraph next = align == null ? new Paragraph(p.text, p.align, !p.indent) :
+            new Paragraph(p.text, align, p.indent);
+        lines().set(row, next);
+        current().style(next, owner.size, owner.hyphens);
+        owner.dirty();
+        reveal();
+    }
+
+    void insert(boolean quote) {
+        TertapParagraphEditText e = current();
+        int a = Math.max(0, Math.min(e.getSelectionStart(), e.getSelectionEnd()));
+        int b = Math.max(a, Math.max(e.getSelectionStart(), e.getSelectionEnd()));
+        String value = !quote ? "— " : a == b ? "\"" : "\"" + e.getText().subSequence(a,b) + "\"";
+        e.getText().replace(a, b, value);
+        e.setSelection(a + value.length());
+    }
+
+    void undo(boolean redo) {
+        if (history.move(book, redo)) {
+            bind(book);
+            owner.dirty();
+        }
+    }
+}
