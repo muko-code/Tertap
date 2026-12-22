@@ -3,7 +3,7 @@ package com.termux.app.tertap;
 import android.graphics.Rect;
 import android.os.SystemClock;
 import android.text.Layout;
-import android.view.View;
+import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import java.util.*;
 import static com.termux.app.tertap.Book.*;
@@ -68,6 +68,21 @@ final class PageEditor implements TertapParagraphEditText.Host {
         binding = false;
     }
 
+    // Transfer focus before detaching the old input connection. Unchanged
+    // paragraphs keep their layouts, selection handles and scroll position.
+    private void replaceRows(int start, int removed, int inserted, int offset) {
+        binding = true;
+        for (int i = 0; i < inserted; i++) {
+            Paragraph p = lines().get(start + i);
+            words += p.words;
+            rows.addView(field(p), start + i, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        focus(start + inserted - 1, offset);
+        rows.removeViews(start + inserted, removed);
+        binding = false;
+    }
+
     private void focus(int row, int offset) {
         book.position(book.lastPageIndex, row, offset);
         TertapParagraphEditText edit = current();
@@ -117,14 +132,14 @@ final class PageEditor implements TertapParagraphEditText.Host {
             lines().set(row, new Paragraph(parts[0], old.align, old.indent));
             int pos = row;
             for (int i = 1; i < parts.length; i++) lines().add(++pos, new Paragraph(parts[i]));
-            book.position(book.lastPageIndex, pos, after - value.lastIndexOf('\n') - 1);
-            bind(book);
+            words -= old.words;
+            replaceRows(row, 1, parts.length, after - value.lastIndexOf('\n') - 1);
         } else {
             Paragraph p = new Paragraph(value, old.align, old.indent);
             lines().set(row, p);
             words += p.words - old.words;
             book.position(book.lastPageIndex, row, after);
-            if (p.type != old.type) edit.style(p, owner.size, owner.hyphens);
+            if (p.type != old.type || p.type != Type.BODY) edit.style(p, owner.size, owner.hyphens);
         }
         owner.dirty();
         reveal();
@@ -137,8 +152,8 @@ final class PageEditor implements TertapParagraphEditText.Host {
         Paragraph first = lines().get(row - 1);
         Paragraph second = lines().remove(row);
         lines().set(row - 1, new Paragraph(first.text + second.text, first.align, first.indent));
-        book.position(book.lastPageIndex, row - 1, first.text.length());
-        bind(book);
+        words -= first.words + second.words;
+        replaceRows(row - 1, 2, 1, first.text.length());
         owner.dirty();
         return true;
     }

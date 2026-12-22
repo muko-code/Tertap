@@ -27,13 +27,16 @@ final class PageScroll extends ScrollView {
         if (action == MotionEvent.ACTION_DOWN) pinching = false;
         if (!pinching && event.getPointerCount() >= 2) {
             pinching = true;
-            getParent().requestDisallowInterceptTouchEvent(true);
             MotionEvent cancel = MotionEvent.obtain(event);
             cancel.setAction(MotionEvent.ACTION_CANCEL);
             super.dispatchTouchEvent(cancel);
             cancel.recycle();
+            getParent().requestDisallowInterceptTouchEvent(true);
         }
         detector.onTouchEvent(event);
-        return pinching || super.dispatchTouchEvent(event);
+        if (!pinching) return super.dispatchTouchEvent(event);
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL)
+            getParent().requestDisallowInterceptTouchEvent(false);
+        return true;
     }
 }

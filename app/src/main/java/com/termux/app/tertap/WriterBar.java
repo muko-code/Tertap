@@ -27,6 +27,10 @@ final class WriterBar extends PagerAdapter {
             @Override public void onPageSelected(int index) {
                 if (index == 1 && input != null) owner.keyboard(input);
                 else if (owner.editor.current() != null) owner.editor.current().requestFocus();
+                else if (input != null) {
+                    input.clearFocus();
+                    owner.hideKeyboard();
+                }
             }
         });
     }
@@ -84,8 +88,13 @@ final class WriterBar extends PagerAdapter {
         for (int i = 0; i < buttons.length; i++) {
             boolean active = p != null && (i == 7 && p.indent || i == 4 && p.align == Align.J ||
                 i == 10 && p.align == Align.L || i == 11 && p.align == Align.C || i == 12 && p.align == Align.R);
+            if (buttons[i].getTag() != null && buttons[i].isSelected() == active &&
+                buttons[i].getTag().equals(p != null)) continue;
+            buttons[i].setTag(p != null);
             buttons[i].setTextColor(active ? 0xff80deea : p == null ? 0xff888888 : 0xffffffff);
             buttons[i].setSelected(active);
+            if (active) buttons[i].setBackgroundColor(0xff153338);
+            else buttons[i].setBackgroundResource(android.R.drawable.list_selector_background);
         }
     }
 }

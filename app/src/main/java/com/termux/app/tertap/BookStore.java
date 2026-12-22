@@ -39,7 +39,10 @@ final class BookStore {
             List<Paragraph> result = new ArrayList<>();
             for (int j = 0; j < lines.length(); j++) {
                 JSONObject p = lines.getJSONObject(j);
-                result.add(new Paragraph(p.getString("text"), Align.valueOf(p.getString("align")), p.getBoolean("indent")));
+                Paragraph line = new Paragraph(p.getString("text"), Align.valueOf(p.getString("align")),
+                    p.getBoolean("indent"));
+                if (line.type != Type.valueOf(p.getString("type"))) throw new JSONException("Invalid paragraph type");
+                result.add(line);
             }
             b.pages.add(new Page(page.getString("id"), result));
         }

@@ -42,6 +42,11 @@ final class Library {
         return null;
     }
 
+    Book latestCompleted() {
+        for (Book b : books) if (b.status == Status.COMPLETED) return b;
+        return null;
+    }
+
     TextView label(String text, int size) {
         TextView view = new TextView(owner);
         view.setTypeface(Typeface.MONOSPACE);

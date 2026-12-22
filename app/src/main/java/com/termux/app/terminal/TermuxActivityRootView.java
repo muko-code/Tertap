@@ -88,6 +88,18 @@ public class TermuxActivityRootView extends LinearLayout implements ViewTreeObse
         super(context, attrs, defStyleAttr);
     }
 
+    @Override public boolean dispatchKeyEventPreIme(android.view.KeyEvent event) {
+        if (event.getKeyCode() == android.view.KeyEvent.KEYCODE_BACK) {
+            androidx.drawerlayout.widget.DrawerLayout drawer = findViewById(com.termux.R.id.drawer_layout);
+            if (drawer != null && drawer.isDrawerVisible(android.view.Gravity.START)) {
+                if (event.getAction() == android.view.KeyEvent.ACTION_UP && !event.isCanceled())
+                    drawer.closeDrawers();
+                return true;
+            }
+        }
+        return super.dispatchKeyEventPreIme(event);
+    }
+
     public void setActivity(TermuxActivity activity) {
         mActivity = activity;
     }

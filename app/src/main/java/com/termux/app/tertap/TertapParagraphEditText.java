@@ -39,6 +39,10 @@ public final class TertapParagraphEditText extends EditText {
         setTextLocale(new Locale("tr", "TR"));
         // Plain text only, including rich clipboard content.
         setFilters(new InputFilter[]{(source, start, end, dest, dstart, dend) -> {
+            // Avoid even allocating a string in the normal composing path.
+            int i = start;
+            while (i < end && "\r\u2028\u2029\u00ad\u200b".indexOf(source.charAt(i)) < 0) i++;
+            if (i == end) return null;
             String raw = source.subSequence(start, end).toString();
             String clean = raw.replace("\r\n", "\n").replace('\r','\n')
                 .replace('\u2028','\n').replace('\u2029','\n').replace("\u00ad","").replace("\u200b","");
@@ -95,6 +99,12 @@ public final class TertapParagraphEditText extends EditText {
     @Override protected void onSelectionChanged(int start, int end) {
         super.onSelectionChanged(start, end);
         if (host != null && !editing && isFocused() && start >= 0) host.cursor(this);
+    }
+
+    @Override public boolean onTextContextMenuItem(int id) {
+        if (id == android.R.id.paste && Build.VERSION.SDK_INT >= 23)
+            return super.onTextContextMenuItem(android.R.id.pasteAsPlainText);
+        return super.onTextContextMenuItem(id);
     }
 
     private boolean merge() {

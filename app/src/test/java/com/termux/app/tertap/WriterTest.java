@@ -84,4 +84,56 @@ public class WriterTest {
         activity.command("devam");
         assertEquals(Status.ACTIVE, b.status);
     }
+
+    @Test public void composingTextSurvivesFormattingAndZoom() {
+        TertapParagraphEditText edit = activity.editor.current();
+        InputConnection ic = edit.onCreateInputConnection(new EditorInfo());
+        ic.setComposingText("İstanbul", 1);
+        Editable value = edit.getText();
+        activity.key(7);
+        activity.key(12);
+        activity.command("punto 27");
+        assertSame(value, edit.getText());
+        assertEquals(0, BaseInputConnection.getComposingSpanStart(value));
+        assertEquals(8, BaseInputConnection.getComposingSpanEnd(value));
+        ic.finishComposingText();
+        edit.setSelection(0, 8);
+        activity.key(9);
+        assertEquals("\"İstanbul\"", edit.getText().toString());
+        activity.key(8);
+        assertEquals("\"İstanbul\"— ", edit.getText().toString());
+    }
+
+    @Test public void unrelatedRowsRemainAndHistoryIsPageLocal() {
+        activity.editor.current().append("bir\niki");
+        TertapParagraphEditText second = activity.editor.current();
+        second.append("\nüç");
+        assertEquals("üç", activity.editor.current().getText().toString());
+        assertEquals(3, activity.editor.words());
+        activity.key(2);
+        activity.editor.current().append("dört");
+        activity.key(0);
+        activity.key(5);
+        assertEquals(2, b.page().lines.size());
+        activity.key(6);
+        assertEquals(3, b.page().lines.size());
+        activity.key(1);
+        assertEquals("dört", activity.editor.current().getText().toString());
+    }
+
+    @Test public void atomicStorageAndCursor() throws Exception {
+        activity.editor.current().append("Gün\ngece");
+        activity.editor.current().setSelection(2);
+        activity.command("duraklat");
+        assertNull(activity.book);
+        BookStore store = new BookStore(activity.getFilesDir());
+        java.util.List<String> errors = new java.util.ArrayList<>();
+        java.util.List<Book> books = store.load(errors);
+        assertTrue(errors.isEmpty());
+        assertEquals(1, books.size());
+        Book restored = books.get(0);
+        assertEquals(1, restored.lastCursorParagraphIndex);
+        assertEquals(2, restored.lastCursorOffset);
+        assertEquals("gece", restored.page().lines.get(1).text);
+    }
 }

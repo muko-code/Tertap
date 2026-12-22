@@ -59,6 +59,7 @@ public class WriterActivity extends AppCompatActivity {
         content.addView(editor.scroll, -1, -1);
         content.addView(library.desk, -1, -1);
         bar = new WriterBar(this);
+        strip.setOnClickListener(v -> drawer.openDrawer(Gravity.START));
         drawer.addDrawerListener(new DrawerLayout.SimpleDrawerListener() {
             @Override public void onDrawerOpened(View view) { library.refresh(); }
         });
@@ -87,7 +88,7 @@ public class WriterActivity extends AppCompatActivity {
         });
     }
 
-    private void hideKeyboard() {
+    void hideKeyboard() {
         WindowCompat.getInsetsController(getWindow(), drawer).hide(WindowInsetsCompat.Type.ime());
     }
 
@@ -116,7 +117,7 @@ public class WriterActivity extends AppCompatActivity {
             return;
         }
         String title = book.title.toLowerCase(TR).replace(' ', '-');
-        if (title.length() > 15) title = title.substring(0, 14) + "…";
+        if (title.codePointCount(0, title.length()) > 15) title = title.substring(0, title.offsetByCodePoints(0, 14)) + "…";
         strip.setText("~/" + title + " · Sayfa " + (book.lastPageIndex + 1) + "/" + book.pages.size()
             + " · " + editor.words() + " kelime · " + Math.round(size) + "pt · " + saves.state);
         bar.highlight(book.page().lines.get(book.lastCursorParagraphIndex));
@@ -131,6 +132,7 @@ public class WriterActivity extends AppCompatActivity {
         hideKeyboard();
         drawer.closeDrawers();
         bar.pager.setCurrentItem(0, false);
+        if (bar.input != null) bar.input.clearFocus();
         book = null;
         prefs.edit().remove("open").apply();
         editor.bind(null);
@@ -223,7 +225,7 @@ public class WriterActivity extends AppCompatActivity {
     private final Runnable savePrefs = () -> prefs.edit().putFloat("size", size).putBoolean("hyphens", hyphens).apply();
 
     void key(int index) {
-        if (book == null) { library.name(null); return; }
+        if (book == null) { note("Önce kitap açın"); return; }
         switch (index) {
             case 0: go(book.lastPageIndex - 1); break;
             case 1: go(book.lastPageIndex + 1); break;
@@ -322,6 +324,12 @@ public class WriterActivity extends AppCompatActivity {
                     zoom(size, option.equals("ac"));
                     note(hyphens ? "Tireleme açık" : "Tireleme kapalı");
                     return;
+            }
+            if (book == null && cmd.equals("devam")) {
+                Book completed = library.latestCompleted();
+                if (completed == null) note("Tamamlanmış kitap yok");
+                else resume(completed);
+                return;
             }
             if (book == null) { note("Önce kitap açın"); return; }
             switch (cmd) {
