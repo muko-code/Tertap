@@ -2,6 +2,8 @@ package com.tertap.core.editor
 
 import com.tertap.core.document.TertapDocument
 import com.tertap.core.text.Graphemes
+import com.tertap.core.text.PendingSmartUndo
+import com.tertap.core.text.TurkishSmartPunctuation
 import com.tertap.core.text.TurkishTextRules
 
 /**
@@ -75,6 +77,16 @@ class TertapImeController @JvmOverloads constructor(
 
     var readOnly: Boolean = false
 
+    /** Layer 8 automatic Turkish typographic punctuation (default ON; applies ONLY to live single-char typing). */
+    var smartPunctuationEnabled: Boolean = true
+
+    /** Re-entrancy lock guarding smart punctuation replacements from triggering recursively. */
+    private var isTransformingSmartPunctuation: Boolean = false
+
+    /** Armed single-step Backspace revert for the immediately preceding smart punctuation transform. */
+    var pendingSmartUndo: PendingSmartUndo? = null
+        private set
+
     var selectionStart: Int = 0
         private set
     var selectionEnd: Int = 0
@@ -107,6 +119,7 @@ class TertapImeController @JvmOverloads constructor(
     @JvmOverloads
     fun bindDocument(newDocument: TertapDocument, initialCursor: Int = 0) {
         clearComposingFlagsOnly()
+        pendingSmartUndo = null
         document = newDocument
         val safe = snapFloor(initialCursor.coerceIn(0, document.length))
         selectionStart = safe
@@ -165,6 +178,7 @@ class TertapImeController @JvmOverloads constructor(
     fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
         if (readOnly) return false
         val clean = TurkishTextRules.normalize(text?.toString().orEmpty())
+        pendingSmartUndo = null
 
         val replaceStart: Int
         val replaceEnd: Int
@@ -181,6 +195,46 @@ class TertapImeController @JvmOverloads constructor(
         } else {
             replaceStart = selMin.coerceIn(0, document.length)
             replaceEnd = selMax.coerceIn(replaceStart, document.length)
+        }
+
+        // Layer 8: Live single-character Turkish typographic punctuation (with re-entrancy guard).
+        if (smartPunctuationEnabled &&
+            !isTransformingSmartPunctuation &&
+            clean.length == 1 &&
+            newCursorPosition == 1
+        ) {
+            val pIdx = document.paragraphIndexAt(replaceStart)
+            val base = document.paragraphStart(pIdx)
+            val paraText = document.paragraph(pIdx).text
+            val localOffset = (replaceStart - base).coerceIn(0, paraText.length)
+            val smart = TurkishSmartPunctuation.evaluate(
+                paragraphText = paraText,
+                localOffset = localOffset,
+                typedChar = clean[0],
+                hasSelection = replaceEnd > replaceStart,
+            )
+            if (smart != null) {
+                isTransformingSmartPunctuation = true
+                try {
+                    val effStart = (replaceStart - smart.deleteBefore).coerceAtLeast(base)
+                    document.replace(effStart, replaceEnd, smart.replacement)
+                    val newEnd = snapFloor((effStart + smart.replacement.length).coerceIn(0, document.length))
+                    selectionStart = newEnd
+                    selectionEnd = newEnd
+                    if (smart.rawAsciiForUndo.isNotEmpty()) {
+                        pendingSmartUndo = PendingSmartUndo(
+                            startOffset = effStart,
+                            endOffset = newEnd,
+                            transformedText = smart.replacement,
+                            rawAscii = smart.rawAsciiForUndo,
+                        )
+                    }
+                    notifyEdit(committed = true)
+                    return true
+                } finally {
+                    isTransformingSmartPunctuation = false
+                }
+            }
         }
 
         val prevLen = document.length
@@ -201,6 +255,7 @@ class TertapImeController @JvmOverloads constructor(
 
     fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
         if (readOnly) return false
+        pendingSmartUndo = null
         val clean = TurkishTextRules.normalize(text?.toString().orEmpty())
 
         if (!composingActive) {
@@ -285,6 +340,11 @@ class TertapImeController @JvmOverloads constructor(
         val hadPreview = document.commitComposingPreview() != null
         clearComposingFlagsOnly()
 
+        if (!hadPreview && before == 1 && after == 0 && !hasSelection && tryRevertPendingSmartUndo()) {
+            return true
+        }
+        pendingSmartUndo = null
+
         val curMin = selMin.coerceIn(0, document.length)
         val curMax = selMax.coerceIn(curMin, document.length)
         val delBeforeStart = if (before > 0) snapFloor((curMin - before).coerceAtLeast(0)) else curMin
@@ -342,6 +402,7 @@ class TertapImeController @JvmOverloads constructor(
     }
 
     fun setSelection(start: Int, end: Int): Boolean {
+        pendingSmartUndo = null
         val safeStart = snapFloor(start.coerceIn(0, document.length))
         val safeEnd = snapFloor(end.coerceIn(0, document.length))
         if (safeStart == selectionStart && safeEnd == selectionEnd) return true
@@ -371,13 +432,21 @@ class TertapImeController @JvmOverloads constructor(
         return document.text(start, end)
     }
 
-    /** Returns selected slice, or `null` when selection is collapsed. */
+    /** Returns selected slice (window-capped for IME), or `null` when selection is collapsed. */
     fun getSelectedText(): String? {
         val s = selMin.coerceIn(0, document.length)
         val e = selMax.coerceIn(s, document.length)
         if (s == e) return null
         val cappedEnd = minOf(e, s + MAX_IME_WINDOW_CHARS)
         return document.text(s, cappedEnd)
+    }
+
+    /** Returns the full selected slice without IME window truncation (for clipboard Copy/Cut). */
+    fun getFullSelectedText(): String? {
+        val s = selMin.coerceIn(0, document.length)
+        val e = selMax.coerceIn(s, document.length)
+        if (s == e) return null
+        return document.text(s, e)
     }
 
     /** Returns a bounded window around the caret for `EditorInfoCompat.setInitialSurroundingSubText`. */
@@ -404,6 +473,7 @@ class TertapImeController @JvmOverloads constructor(
      * never pastes its old composing buffer at the new caret position.
      */
     fun moveCursorExternally(offset: Int) {
+        pendingSmartUndo = null
         val committed = document.commitComposingPreview() != null
         val hadComposing = composingActive
         clearComposingFlagsOnly()
@@ -419,12 +489,73 @@ class TertapImeController @JvmOverloads constructor(
         }
     }
 
+    /**
+     * Updates selection range from custom handle dragging or Select All (clamped to `0..length`
+     * and snapped to grapheme boundaries; commits any active composing preview first).
+     */
+    fun setSelectionExternally(start: Int, end: Int) {
+        pendingSmartUndo = null
+        val committed = document.commitComposingPreview() != null
+        val hadComposing = composingActive
+        clearComposingFlagsOnly()
+        val safeStart = snapFloor(start.coerceIn(0, document.length))
+        val safeEnd = snapFloor(end.coerceIn(0, document.length))
+        val changed = safeStart != selectionStart || safeEnd != selectionEnd
+        selectionStart = safeStart
+        selectionEnd = safeEnd
+        if (committed) {
+            callbacks.onDocumentChanged(contentCommitted = true)
+        }
+        if (hadComposing || committed) {
+            callbacks.onRequestRestartInput()
+        } else if (changed) {
+            notifySelectionOnly()
+        }
+    }
+
+    /**
+     * Selects the Turkish word surrounding [docOffset] (recognizing `çğıöşüÇĞİÖŞÜâîû`).
+     * Safely returns `false` without crashing on empty documents or blank whitespace.
+     */
+    fun selectWordAt(docOffset: Int): Boolean {
+        pendingSmartUndo = null
+        val committed = document.commitComposingPreview() != null
+        val hadComposing = composingActive
+        clearComposingFlagsOnly()
+        if (committed) callbacks.onDocumentChanged(contentCommitted = true)
+        if (document.length == 0) {
+            selectionStart = 0
+            selectionEnd = 0
+            if (hadComposing || committed) callbacks.onRequestRestartInput()
+            return false
+        }
+        val clamped = docOffset.coerceIn(0, document.length)
+        val pIdx = document.paragraphIndexAt(clamped)
+        val base = document.paragraphStart(pIdx)
+        val paraText = document.paragraph(pIdx).text
+        val local = (clamped - base).coerceIn(0, paraText.length)
+        val range = TurkishSmartPunctuation.wordBoundsAt(paraText, local)
+        if (range == null) {
+            if (hadComposing || committed) callbacks.onRequestRestartInput()
+            return false
+        }
+        selectionStart = snapFloor((base + range.first).coerceIn(0, document.length))
+        selectionEnd = snapCeil((base + range.last + 1).coerceIn(selectionStart, document.length))
+        if (hadComposing || committed) {
+            callbacks.onRequestRestartInput()
+        } else {
+            notifySelectionOnly()
+        }
+        return selectionEnd > selectionStart
+    }
+
     fun moveLeft() = moveCursorExternally(if (hasSelection) selMin else previousGrapheme(cursorOffset))
 
     fun moveRight() = moveCursorExternally(if (hasSelection) selMax else nextGrapheme(cursorOffset))
 
     fun performUndo(): Boolean {
         if (readOnly) return false
+        pendingSmartUndo = null
         document.commitComposingPreview()
         clearComposingFlagsOnly()
         val op = document.undo() ?: return false
@@ -438,6 +569,7 @@ class TertapImeController @JvmOverloads constructor(
 
     fun performRedo(): Boolean {
         if (readOnly) return false
+        pendingSmartUndo = null
         document.commitComposingPreview()
         clearComposingFlagsOnly()
         val op = document.redo() ?: return false
@@ -449,9 +581,10 @@ class TertapImeController @JvmOverloads constructor(
         return true
     }
 
-    /** Programmatic insertion from toolbar keys (`— `, `"`, `'`, `…`). */
+    /** Programmatic insertion from toolbar keys (`— `, `"`, `'`, `…`). Never runs smart punctuation. */
     fun insertProgrammatically(text: String) {
         if (readOnly) return
+        pendingSmartUndo = null
         document.commitComposingPreview()
         clearComposingFlagsOnly()
         val s = selMin.coerceIn(0, document.length)
@@ -467,14 +600,36 @@ class TertapImeController @JvmOverloads constructor(
         callbacks.onRequestRestartInput()
     }
 
-    // --------------------------------------------------------- raw KeyEvent ops
+    /** Pastes clipboard text verbatim (normalized NFC/LF, strictly bypassing smart punctuation). */
+    fun pasteText(text: String) = insertProgrammatically(text)
 
-    /** Raw `KEYCODE_DEL`: deletes selection or one full `BreakIterator` grapheme before caret. */
-    fun handleBackspaceKey(): Boolean {
-        if (readOnly) return false
+    /** Cuts the active selection, returning the removed text (or `null` when read-only / no selection). */
+    fun deleteSelectionForCut(): String? {
+        if (readOnly || !hasSelection) return null
+        pendingSmartUndo = null
         document.commitComposingPreview()
         clearComposingFlagsOnly()
+        val s = selMin.coerceIn(0, document.length)
+        val e = selMax.coerceIn(s, document.length)
+        if (s == e) return null
+        val cut = document.text(s, e)
+        document.delete(s, e)
+        selectionStart = s
+        selectionEnd = s
+        callbacks.onDocumentChanged(contentCommitted = true)
+        callbacks.onRequestRestartInput()
+        return cut
+    }
+
+    // --------------------------------------------------------- raw KeyEvent ops
+
+    /** Raw `KEYCODE_DEL`: reverts armed smart punctuation or deletes selection / one grapheme before caret. */
+    fun handleBackspaceKey(): Boolean {
+        if (readOnly) return false
+        val hadPreview = document.commitComposingPreview() != null
+        clearComposingFlagsOnly()
         if (hasSelection) {
+            pendingSmartUndo = null
             val s = selMin.coerceIn(0, document.length)
             val e = selMax.coerceIn(s, document.length)
             document.delete(s, e)
@@ -483,6 +638,10 @@ class TertapImeController @JvmOverloads constructor(
             notifyEdit(committed = true)
             return true
         }
+        if (!hadPreview && tryRevertPendingSmartUndo()) {
+            return true
+        }
+        pendingSmartUndo = null
         val cur = cursorOffset.coerceIn(0, document.length)
         if (cur == 0) return true
         val prev = previousGrapheme(cur)
@@ -496,6 +655,7 @@ class TertapImeController @JvmOverloads constructor(
     /** Raw `KEYCODE_FORWARD_DEL`: deletes selection or one full grapheme after caret. */
     fun handleForwardDeleteKey(): Boolean {
         if (readOnly) return false
+        pendingSmartUndo = null
         document.commitComposingPreview()
         clearComposingFlagsOnly()
         if (hasSelection) {
@@ -515,6 +675,29 @@ class TertapImeController @JvmOverloads constructor(
         selectionEnd = cur
         notifyEdit(committed = true)
         return true
+    }
+
+    /** Reverts an immediately preceding smart punctuation replacement back to its raw ASCII text. */
+    private fun tryRevertPendingSmartUndo(): Boolean {
+        val pending = pendingSmartUndo ?: return false
+        pendingSmartUndo = null
+        if (isTransformingSmartPunctuation || hasSelection) return false
+        val cur = cursorOffset
+        if (cur != pending.endOffset) return false
+        if (pending.startOffset < 0 || pending.endOffset > document.length) return false
+        if (document.text(pending.startOffset, pending.endOffset) != pending.transformedText) return false
+
+        isTransformingSmartPunctuation = true
+        try {
+            document.replace(pending.startOffset, pending.endOffset, pending.rawAscii)
+            val restoredCaret = snapFloor((pending.startOffset + pending.rawAscii.length).coerceIn(0, document.length))
+            selectionStart = restoredCaret
+            selectionEnd = restoredCaret
+            notifyEdit(committed = true)
+            return true
+        } finally {
+            isTransformingSmartPunctuation = false
+        }
     }
 
     fun handleEnterKey(): Boolean = commitText("\n", 1)

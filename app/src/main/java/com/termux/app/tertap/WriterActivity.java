@@ -69,9 +69,11 @@ public class WriterActivity extends AppCompatActivity {
     private int totalWords;
     static final String PREF_HYPHENS = "hyphens";
     static final String PREF_LETTER_FLEX = "letterFlex";
+    static final String PREF_SMART_PUNCTUATION = "smartPunctuation";
     float size;
     boolean hyphens;
     boolean letterFlex;
+    boolean smartPunctuation;
     FontMode fontMode;
     static final Locale TR = TurkishTextRules.TR_LOCALE;
 
@@ -101,6 +103,7 @@ public class WriterActivity extends AppCompatActivity {
         size = prefs.getFloat("size", 15f);
         hyphens = prefs.getBoolean(PREF_HYPHENS, true);
         letterFlex = prefs.getBoolean(PREF_LETTER_FLEX, true);
+        smartPunctuation = prefs.getBoolean(PREF_SMART_PUNCTUATION, true);
         FontMode savedFont = FontMode.fromId(prefs.getString("fontMode", FontMode.DEFAULT.getId()));
         fontMode = savedFont != null ? savedFont : FontMode.DEFAULT;
         fonts = new TertapFontManager(this);
@@ -116,6 +119,7 @@ public class WriterActivity extends AppCompatActivity {
         editorView.setId(R.id.tertap_editor_view);
         editorView.setHyphenationEnabled(hyphens);
         editorView.setMicroTypographyEnabled(letterFlex);
+        editorView.setSmartPunctuationEnabled(smartPunctuation);
         editorView.setFontState(fontState());
         editorView.setListener(new TertapEditorView.Listener() {
             @Override public void onDocumentEdited(TertapDocument document, int cursorOffset, boolean committed) {
@@ -815,6 +819,14 @@ public class WriterActivity extends AppCompatActivity {
         status();
     }
 
+    /** Single source of truth for Layer 8 automatic Turkish typographic punctuation (`noktalama` command). */
+    void setSmartPunctuation(boolean enabled) {
+        smartPunctuation = enabled;
+        prefs.edit().putBoolean(PREF_SMART_PUNCTUATION, smartPunctuation).apply();
+        if (editorView != null) editorView.setSmartPunctuationEnabled(smartPunctuation);
+        feedback(smartPunctuation ? "noktalama açık" : "noktalama kapalı", false);
+    }
+
     void zoom(float value, boolean enabled) {
         size = Math.max(10f, Math.min(32f, value));
         boolean hyphensChanged = hyphens != enabled;
@@ -1306,6 +1318,12 @@ public class WriterActivity extends AppCompatActivity {
                     String flexOpt = normalize(arg);
                     if (flexOpt.equals("ac")) { setLetterFlex(true); return true; }
                     if (flexOpt.equals("kapat")) { setLetterFlex(false); return true; }
+                    return usageError(cmd);
+                case "noktalama":
+                    if (arg.isEmpty()) { setSmartPunctuation(!smartPunctuation); return true; }
+                    String punctOpt = normalize(arg);
+                    if (punctOpt.equals("ac")) { setSmartPunctuation(true); return true; }
+                    if (punctOpt.equals("kapat")) { setSmartPunctuation(false); return true; }
                     return usageError(cmd);
                 case "ice":
                     if (arg.isEmpty() || normalize(arg).equals("aktar")) {
