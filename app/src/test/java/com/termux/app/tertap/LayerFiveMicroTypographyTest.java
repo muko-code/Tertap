@@ -272,10 +272,10 @@ public class LayerFiveMicroTypographyTest {
         CommandGuideSheet sheet = activity.activeGuideSheet;
         assertNotNull(sheet);
 
-        // Expand section 2 ("Görünüm") and verify `esneklik aç | kapat` row exists.
+        // Expand section 2 ("Görünüm") and verify `esneklik aç/kapat` row exists.
         sheet.sectionHeaderView(2).performClick();
-        View row = sheet.commandRowView("esneklik aç | kapat");
-        assertNotNull("~/rehber Görünüm section must contain 'esneklik aç | kapat'", row);
+        View row = sheet.commandRowView("esneklik aç/kapat");
+        assertNotNull("~/rehber Görünüm section must contain 'esneklik aç/kapat'", row);
 
         row.performClick();
         assertFalse(sheet.isShowing());

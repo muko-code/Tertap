@@ -110,7 +110,7 @@ final class TertapCommandRegistry {
     private static final Map<String, String> ALIASES = new HashMap<>();
     private static final Set<String> HEADS = new HashSet<>(Arrays.asList(
         "rehber", "yardim", "kilavuz", "yeni", "ac", "kitaplar", "sil", "boyut", "punto", "yazi", "font",
-        "tireleme", "esneklik", "ice", "disa", "kaydet", "kapat", "duraklat", "bitir", "devam", "git",
+        "tireleme", "esneklik", "noktalama", "ice", "disa", "kaydet", "kapat", "duraklat", "bitir", "devam", "git",
         "sayfa", "sonraki", "onceki", "bolum", "bul", "degistir", "hizala", "isim", "ad", "yazar",
         "gonder", "paylas", "bilgi", "istatistik"));
     private static final Map<String, String> USAGE = new HashMap<>();
@@ -126,23 +126,24 @@ final class TertapCommandRegistry {
         USAGE.put("sil", "sil <kitap>");
         USAGE.put("boyut", "boyut <10-32>");
         USAGE.put("punto", "boyut <10-32>");
-        USAGE.put("yazi", "yazı kitap | sade");
-        USAGE.put("font", "yazı kitap | sade");
-        USAGE.put("tireleme", "tireleme aç | kapat");
-        USAGE.put("esneklik", "esneklik aç | kapat");
+        USAGE.put("yazi", "yazı kitap/sade");
+        USAGE.put("font", "yazı kitap/sade");
+        USAGE.put("tireleme", "tireleme aç/kapat");
+        USAGE.put("esneklik", "esneklik aç/kapat");
+        USAGE.put("noktalama", "noktalama aç/kapat");
         USAGE.put("ice", "içe aktar");
-        USAGE.put("disa", "dışa aktar [pdf | png [no]]");
+        USAGE.put("disa", "dışa aktar [pdf/png [no]]");
         USAGE.put("git", "git <sayfa no>");
-        USAGE.put("sayfa", "sayfa <no> | yeni | sil");
-        USAGE.put("bolum", "bölüm <ad> | yeni <ad>");
+        USAGE.put("sayfa", "sayfa <no>/yeni/sil");
+        USAGE.put("bolum", "bölüm <ad>/yeni <ad>");
         USAGE.put("bul", "bul <metin>");
         USAGE.put("degistir", "değiştir <eski> > <yeni>");
-        USAGE.put("hizala", "hizala yaslı | sol | orta | sağ");
+        USAGE.put("hizala", "hizala yaslı/sol/orta/sağ");
         USAGE.put("isim", "isim <yeni ad>");
         USAGE.put("ad", "isim <yeni ad>");
         USAGE.put("yazar", "yazar <ad>");
-        USAGE.put("gonder", "gönder tertap | txt | pdf | png [no]");
-        USAGE.put("paylas", "gönder tertap | txt | pdf | png [no]");
+        USAGE.put("gonder", "gönder tertap/txt/pdf/png [no]");
+        USAGE.put("paylas", "gönder tertap/txt/pdf/png [no]");
     }
 
     static boolean isKnownHead(String head) { return HEADS.contains(head); }
@@ -201,9 +202,10 @@ final class TertapCommandRegistry {
         list.add(new Entry(c, "yazı kitap", "Kitap yazı tipi (Roboto Serif)", "yazı kitap", true));
         list.add(new Entry(c, "yazı sade", "Sade terminal yazı tipi", "yazı sade", true));
         list.add(new Entry(c, "boyut <10-32>", "Yazı boyutu (ör. boyut 16)", "boyut ", true));
-        list.add(new Entry(c, "hizala yaslı | sol | orta | sağ", "Paragraf hizalaması", "hizala ", true));
-        list.add(new Entry(c, "tireleme aç | kapat", "Türkçe tireleme", "tireleme ", true));
-        list.add(new Entry(c, "esneklik aç | kapat", "Harf esnekliği", "esneklik ", true));
+        list.add(new Entry(c, "hizala yaslı/sol/orta/sağ", "Paragraf hizalaması", "hizala ", true));
+        list.add(new Entry(c, "tireleme aç/kapat", "Türkçe tireleme", "tireleme ", true));
+        list.add(new Entry(c, "esneklik aç/kapat", "Harf esnekliği", "esneklik ", true));
+        list.add(new Entry(c, "noktalama aç/kapat", "Otomatik Türkçe noktalama", "noktalama ", true));
 
         c = Category.DOSYA_OTURUM;
         list.add(new Entry(c, "kaydet", "Hemen kaydet", "kaydet", true));

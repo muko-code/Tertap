@@ -1,5 +1,7 @@
 package com.termux.app.tertap
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -7,7 +9,9 @@ import android.graphics.Rect
 import android.os.Parcel
 import android.os.Parcelable
 import android.util.AttributeSet
+import android.view.ActionMode
 import android.view.GestureDetector
+import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
@@ -125,8 +129,19 @@ class TertapEditorView @JvmOverloads constructor(
     private val pinchAccumulator = PinchZoomAccumulator()
     private var isPinching: Boolean = false
 
+    // Layer 8 custom selection handle dragging (zero Magnifier, >= 48dp invisible hit target).
+    enum class DragHandle { NONE, START, END }
+    var activeDragHandle: DragHandle = DragHandle.NONE
+        private set
+    private var dragDeltaXPx: Float = 0f
+    private var dragDeltaYPx: Float = 0f
+
     // Pre-allocated drawing tools & scratch structs so onDraw allocates ZERO objects.
     private val cursorGeom = CursorGeometry()
+    private val selStartGeom = CursorGeometry()
+    private val selEndGeom = CursorGeometry()
+    private val selLineStartGeom = CursorGeometry()
+    private val selLineEndGeom = CursorGeometry()
     private val windowLocation = IntArray(2)
     private val cursorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = TertapTypography.TERMINAL_TEXT_COLOR_ARGB
@@ -137,6 +152,29 @@ class TertapEditorView @JvmOverloads constructor(
         style = Paint.Style.STROKE
         strokeWidth = layoutConfig.composingUnderlineThickness
     }
+    private val selectionHighlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = SELECTION_HIGHLIGHT_COLOR
+        style = Paint.Style.FILL
+    }
+    private val handleFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = SELECTION_HANDLE_COLOR
+        style = Paint.Style.FILL
+    }
+    private val handleStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF000000.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = maxOf(1f, displayDensity)
+    }
+
+    internal val selectionActionBar: SelectionActionBar = SelectionActionBar(
+        context,
+        object : SelectionActionBar.Callbacks {
+            override fun onCopy() = performSelectionCopy()
+            override fun onCut() = performSelectionCut()
+            override fun onPaste() = performSelectionPaste()
+            override fun onSelectAll() = performSelectAll()
+        },
+    )
 
     private val scroller = OverScroller(context)
 
@@ -147,6 +185,7 @@ class TertapEditorView @JvmOverloads constructor(
                 isPinching = true
                 pinchAccumulator.reset()
                 if (!scroller.isFinished) scroller.abortAnimation()
+                selectionActionBar.dismiss()
                 parent?.requestDisallowInterceptTouchEvent(true)
                 return true
             }
@@ -176,9 +215,14 @@ class TertapEditorView @JvmOverloads constructor(
             }
 
             override fun onSingleTapUp(e: MotionEvent): Boolean {
-                if (isPinching) return true
+                if (isPinching || activeDragHandle != DragHandle.NONE) return true
                 handleTap(e.x, e.y)
                 return true
+            }
+
+            override fun onLongPress(e: MotionEvent) {
+                if (isPinching || activeDragHandle != DragHandle.NONE) return
+                handleLongPress(e.x, e.y)
             }
 
             override fun onScroll(
@@ -187,8 +231,11 @@ class TertapEditorView @JvmOverloads constructor(
                 distanceX: Float,
                 distanceY: Float,
             ): Boolean {
-                if (isPinching || e2.pointerCount >= 2) return true
+                if (isPinching || activeDragHandle != DragHandle.NONE || e2.pointerCount >= 2) return true
                 setScrollYPx(scrollYPx + distanceY)
+                if (imeController.hasSelection && selectionActionBar.isVisible) {
+                    showSelectionActionBar()
+                }
                 return true
             }
 
@@ -198,7 +245,7 @@ class TertapEditorView @JvmOverloads constructor(
                 velocityX: Float,
                 velocityY: Float,
             ): Boolean {
-                if (isPinching || e2.pointerCount >= 2) return true
+                if (isPinching || activeDragHandle != DragHandle.NONE || e2.pointerCount >= 2) return true
                 val maxPx = Math.round(maxScrollYPx())
                 if (maxPx <= 0) return true
                 scroller.fling(0, Math.round(scrollYPx), 0, Math.round(-velocityY), 0, 0, 0, maxPx)
@@ -210,7 +257,7 @@ class TertapEditorView @JvmOverloads constructor(
 
     private val blinkRunnable = object : Runnable {
         override fun run() {
-            if (!isFocused || imeController.readOnly) {
+            if (!isFocused || imeController.readOnly || imeController.hasSelection) {
                 cursorVisible = false
                 invalidate()
                 return
@@ -225,6 +272,7 @@ class TertapEditorView @JvmOverloads constructor(
         isFocusable = true
         isFocusableInTouchMode = true
         isClickable = true
+        isLongClickable = true
         setBackgroundColor(TertapTypography.AMOLED_BACKGROUND_ARGB)
         documentLayout.hyphenator = loadTurkishHyphenator(context)
         documentLayout.hyphenationEnabled = true
@@ -235,8 +283,17 @@ class TertapEditorView @JvmOverloads constructor(
 
     val document: TertapDocument get() = imeController.document
     val cursorOffset: Int get() = imeController.cursorOffset
+    val selectionStart: Int get() = imeController.selectionStart
+    val selectionEnd: Int get() = imeController.selectionEnd
+    val hasSelection: Boolean get() = imeController.hasSelection
     val fontState: FontState get() = textMeasurer.fontState
     val hyphenationEnabled: Boolean get() = documentLayout.hyphenationEnabled
+
+    var smartPunctuationEnabled: Boolean
+        get() = imeController.smartPunctuationEnabled
+        set(value) {
+            imeController.smartPunctuationEnabled = value
+        }
 
     var readOnly: Boolean
         get() = imeController.readOnly
@@ -442,6 +499,8 @@ class TertapEditorView @JvmOverloads constructor(
         formats: List<ParagraphFormat> = emptyList(),
     ) {
         if (!scroller.isFinished) scroller.abortAnimation()
+        activeDragHandle = DragHandle.NONE
+        selectionActionBar.dismiss()
         documentLayout.setParagraphFormats(formats)
         documentLayout.fontSignature = fontSignatureFor(fontState)
         imeController.bindDocument(newDocument, initialCursorOffset)
@@ -651,10 +710,28 @@ class TertapEditorView @JvmOverloads constructor(
     fun insertProgrammatically(text: String) = imeController.insertProgrammatically(text)
 
     fun finishComposingAndBlur() {
+        activeDragHandle = DragHandle.NONE
+        selectionActionBar.dismiss()
         imeController.onFocusLost()
         stopCursorBlink()
         clearFocus()
     }
+
+    /** Dismisses active selection and TUI action bar cleanly, collapsing caret to selection end. */
+    fun clearSelection() {
+        activeDragHandle = DragHandle.NONE
+        selectionActionBar.dismiss()
+        if (imeController.hasSelection) {
+            imeController.moveCursorExternally(imeController.selMax)
+        }
+        invalidate()
+    }
+
+    /** Suppresses Android's native floating ActionMode menu completely so only Tertap's TUI bar appears. */
+    override fun startActionMode(callback: ActionMode.Callback?): ActionMode? = null
+
+    /** Suppresses Android's native floating ActionMode menu completely so only Tertap's TUI bar appears. */
+    override fun startActionMode(callback: ActionMode.Callback?, type: Int): ActionMode? = null
 
     // --------------------------------------------------- View & IME hooks
 
@@ -694,6 +771,8 @@ class TertapEditorView @JvmOverloads constructor(
         if (gainFocus) {
             resetCursorBlink()
         } else {
+            activeDragHandle = DragHandle.NONE
+            selectionActionBar.dismiss()
             imeController.onFocusLost()
             stopCursorBlink()
         }
@@ -707,6 +786,8 @@ class TertapEditorView @JvmOverloads constructor(
     }
 
     override fun onDetachedFromWindow() {
+        activeDragHandle = DragHandle.NONE
+        selectionActionBar.dismiss()
         stopCursorBlink()
         if (!scroller.isFinished) scroller.abortAnimation()
         typesetPipeline.shutdown()
@@ -718,11 +799,44 @@ class TertapEditorView @JvmOverloads constructor(
         if (action == MotionEvent.ACTION_DOWN) {
             isPinching = false
             pinchAccumulator.reset()
+            if (imeController.hasSelection) {
+                val hit = hitTestSelectionHandle(event.x, event.y)
+                if (hit != DragHandle.NONE) {
+                    activeDragHandle = hit
+                    if (!scroller.isFinished) scroller.abortAnimation()
+                    selectionActionBar.dismiss()
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    recordHandleDragAnchor(hit, event.x, event.y)
+                    return true
+                }
+            }
         }
+
+        if (activeDragHandle != DragHandle.NONE) {
+            when (action) {
+                MotionEvent.ACTION_MOVE -> {
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    handleSelectionDragMove(event.x, event.y)
+                    return true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    activeDragHandle = DragHandle.NONE
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    if (imeController.hasSelection) {
+                        showSelectionActionBar()
+                    }
+                    invalidate()
+                    return true
+                }
+            }
+            return true
+        }
+
         if (!isPinching && event.pointerCount >= 2) {
             isPinching = true
             pinchAccumulator.reset()
             if (!scroller.isFinished) scroller.abortAnimation()
+            selectionActionBar.dismiss()
             val cancel = MotionEvent.obtain(event)
             cancel.action = MotionEvent.ACTION_CANCEL
             gestureDetector.onTouchEvent(cancel)
@@ -805,6 +919,10 @@ class TertapEditorView @JvmOverloads constructor(
     // --------------------------------------------------- ImeHostCallbacks
 
     override fun onDocumentChanged(contentCommitted: Boolean) {
+        if (!imeController.hasSelection) {
+            activeDragHandle = DragHandle.NONE
+            selectionActionBar.dismiss()
+        }
         typesetPipeline.bumpRevision()
         documentLayout.fontSignature = fontSignatureFor(fontState)
         documentLayout.syncWithDocument(document, activeMeasurer)
@@ -816,6 +934,9 @@ class TertapEditorView @JvmOverloads constructor(
     }
 
     override fun onUpdateSelection(selStart: Int, selEnd: Int, composingStart: Int, composingEnd: Int) {
+        if (selStart == selEnd) {
+            selectionActionBar.dismiss()
+        }
         resetCursorBlink()
         invalidate()
         listener?.onCursorOrScrollChanged(selEnd, scrollYPx)
@@ -823,6 +944,9 @@ class TertapEditorView @JvmOverloads constructor(
     }
 
     override fun onRequestRestartInput() {
+        if (!imeController.hasSelection) {
+            selectionActionBar.dismiss()
+        }
         resetCursorBlink()
         invalidate()
         listener?.onCursorOrScrollChanged(cursorOffset, scrollYPx)
@@ -849,6 +973,10 @@ class TertapEditorView @JvmOverloads constructor(
         val compStart = imeController.composingStart
         val compEnd = imeController.composingEnd
 
+        val hasSel = imeController.hasSelection
+        val selMin = if (hasSel) imeController.selMin else 0
+        val selMax = if (hasSel) imeController.selMax else 0
+
         if (firstPara >= 0 && lastPara >= firstPara) {
             val doc = document
             val safeLastPara = minOf(lastPara, doc.paragraphCount - 1, documentLayout.paragraphCount - 1)
@@ -866,6 +994,24 @@ class TertapEditorView @JvmOverloads constructor(
                     val line = lines[lIdx]
                     if (line.bottomYPt < viewportTop) continue
                     if (line.topYPt > viewportBottom) break
+
+                    // Draw subtle selection highlight behind text runs when selection overlaps this line.
+                    if (hasSel && selMax > line.docStart && selMin <= line.docEnd) {
+                        val hlStart = maxOf(selMin, line.docStart)
+                        val hlEnd = minOf(selMax, line.docEnd)
+                        if (hlEnd > hlStart || (selMax > line.docEnd && selMin <= line.docEnd)) {
+                            documentLayout.computeCursorGeometry(doc, hlStart, activeMeasurer, selLineStartGeom)
+                            documentLayout.computeCursorGeometry(doc, hlEnd, activeMeasurer, selLineEndGeom)
+                            val leftX = selLineStartGeom.xPt
+                            var rightX = selLineEndGeom.xPt
+                            if (selMax > line.docEnd) {
+                                rightX += layoutConfig.bodyFontSize * 0.35f
+                            }
+                            if (rightX > leftX) {
+                                canvas.drawRect(leftX, line.topYPt, rightX, line.bottomYPt, selectionHighlightPaint)
+                            }
+                        }
+                    }
 
                     if (line.isDivider) {
                         val divPaint = textMeasurer.paintFor(
@@ -935,7 +1081,9 @@ class TertapEditorView @JvmOverloads constructor(
             }
         }
 
-        if (isFocused && cursorVisible && !imeController.readOnly) {
+        if (hasSel) {
+            drawSelectionHandles(canvas, selMin, selMax, viewportTop, viewportBottom)
+        } else if (isFocused && cursorVisible && !imeController.readOnly) {
             documentLayout.computeCursorGeometry(document, cursorOffset, activeMeasurer, cursorGeom)
             if (cursorGeom.bottomYPt >= viewportTop && cursorGeom.topYPt <= viewportBottom) {
                 canvas.drawRect(
@@ -1000,9 +1148,229 @@ class TertapEditorView @JvmOverloads constructor(
         }
     }
 
+    // ----------------------------------- Layer 8 Custom Selection & Clipboard
+
+    private fun drawSelectionHandles(
+        canvas: Canvas,
+        selMin: Int,
+        selMax: Int,
+        viewportTop: Float,
+        viewportBottom: Float,
+    ) {
+        val stemHalf = HANDLE_STEM_WIDTH_DP * 0.5f * displayDensity
+        val tabW = HANDLE_TAB_SIZE_DP * displayDensity
+        val tabH = HANDLE_TAB_SIZE_DP * displayDensity
+
+        documentLayout.computeCursorGeometry(document, selMin, activeMeasurer, selStartGeom)
+        if (selStartGeom.bottomYPt + tabH >= viewportTop && selStartGeom.topYPt <= viewportBottom) {
+            val sx = selStartGeom.xPt
+            canvas.drawRect(sx - stemHalf, selStartGeom.topYPt, sx + stemHalf, selStartGeom.bottomYPt, handleFillPaint)
+            val tabLeft = sx - tabW
+            val tabRight = sx + stemHalf
+            val tabTop = selStartGeom.bottomYPt
+            val tabBottom = tabTop + tabH
+            canvas.drawRect(tabLeft, tabTop, tabRight, tabBottom, handleFillPaint)
+            canvas.drawRect(tabLeft, tabTop, tabRight, tabBottom, handleStrokePaint)
+        }
+
+        documentLayout.computeCursorGeometry(document, selMax, activeMeasurer, selEndGeom)
+        if (selEndGeom.bottomYPt + tabH >= viewportTop && selEndGeom.topYPt <= viewportBottom) {
+            val ex = selEndGeom.xPt
+            canvas.drawRect(ex - stemHalf, selEndGeom.topYPt, ex + stemHalf, selEndGeom.bottomYPt, handleFillPaint)
+            val tabLeft = ex - stemHalf
+            val tabRight = ex + tabW
+            val tabTop = selEndGeom.bottomYPt
+            val tabBottom = tabTop + tabH
+            canvas.drawRect(tabLeft, tabTop, tabRight, tabBottom, handleFillPaint)
+            canvas.drawRect(tabLeft, tabTop, tabRight, tabBottom, handleStrokePaint)
+        }
+    }
+
+    /** Hit-tests custom selection handles using an invisible `>= 48dp` capture target around each handle. */
+    internal fun hitTestSelectionHandle(viewX: Float, viewY: Float): DragHandle {
+        if (!imeController.hasSelection) return DragHandle.NONE
+        val hitHalf = maxOf(HANDLE_HIT_TARGET_DP * 0.5f * displayDensity, 24f)
+        val tabHalf = HANDLE_TAB_SIZE_DP * 0.5f * displayDensity
+
+        documentLayout.computeCursorGeometry(document, imeController.selMin, activeMeasurer, selStartGeom)
+        val startCx = selStartGeom.xPt - tabHalf
+        val startCy = selStartGeom.bottomYPt + tabHalf - scrollYPx
+        val startDx = kotlin.math.abs(viewX - startCx)
+        val startDy = kotlin.math.abs(viewY - startCy)
+        val hitStart = startDx <= hitHalf && startDy <= hitHalf
+
+        documentLayout.computeCursorGeometry(document, imeController.selMax, activeMeasurer, selEndGeom)
+        val endCx = selEndGeom.xPt + tabHalf
+        val endCy = selEndGeom.bottomYPt + tabHalf - scrollYPx
+        val endDx = kotlin.math.abs(viewX - endCx)
+        val endDy = kotlin.math.abs(viewY - endCy)
+        val hitEnd = endDx <= hitHalf && endDy <= hitHalf
+
+        return when {
+            hitStart && hitEnd -> {
+                val dStart = startDx * startDx + startDy * startDy
+                val dEnd = endDx * endDx + endDy * endDy
+                if (dStart <= dEnd) DragHandle.START else DragHandle.END
+            }
+            hitStart -> DragHandle.START
+            hitEnd -> DragHandle.END
+            else -> DragHandle.NONE
+        }
+    }
+
+    private fun recordHandleDragAnchor(handle: DragHandle, viewX: Float, viewY: Float) {
+        val offset = if (handle == DragHandle.START) imeController.selMin else imeController.selMax
+        documentLayout.computeCursorGeometry(document, offset, activeMeasurer, cursorGeom)
+        val lineMidViewY = (cursorGeom.topYPt + cursorGeom.bottomYPt) * 0.5f - scrollYPx
+        dragDeltaXPx = viewX - cursorGeom.xPt
+        dragDeltaYPx = viewY - lineMidViewY
+    }
+
+    private fun handleSelectionDragMove(viewX: Float, viewY: Float) {
+        val edgeZone = 32f * displayDensity
+        val visH = visibleViewportHeightPx()
+        if (viewY < edgeZone && scrollYPx > 0f) {
+            setScrollYPx(scrollYPx - 10f * displayDensity)
+        } else if (viewY > visH - edgeZone && scrollYPx < maxScrollYPx()) {
+            setScrollYPx(scrollYPx + 10f * displayDensity)
+        }
+        val docX = viewX - dragDeltaXPx
+        val docY = (scrollYPx + viewY - dragDeltaYPx).coerceAtLeast(0f)
+        val targetOffset = documentLayout.hitTest(document, docX, docY, activeMeasurer)
+        updateSelectionHandleDrag(targetOffset)
+    }
+
+    /**
+     * Updates active selection endpoints while dragging [activeDragHandle] toward [targetOffset].
+     * Smoothly swaps `START ↔ END` if the dragged handle crosses past the opposite endpoint.
+     */
+    fun updateSelectionHandleDrag(targetOffset: Int) {
+        if (document.length == 0 || activeDragHandle == DragHandle.NONE) return
+        val clamped = targetOffset.coerceIn(0, document.length)
+        val curMin = imeController.selMin
+        val curMax = imeController.selMax
+
+        if (activeDragHandle == DragHandle.START) {
+            if (clamped > curMax) {
+                activeDragHandle = DragHandle.END
+                imeController.setSelectionExternally(curMax, clamped)
+            } else {
+                imeController.setSelectionExternally(clamped, curMax)
+            }
+        } else {
+            if (clamped < curMin) {
+                activeDragHandle = DragHandle.START
+                imeController.setSelectionExternally(clamped, curMin)
+            } else {
+                imeController.setSelectionExternally(curMin, clamped)
+            }
+        }
+        invalidate()
+    }
+
+    /** Starts a programmatic handle drag for deterministic unit testing. */
+    fun beginHandleDragForTest(handle: DragHandle) {
+        activeDragHandle = handle
+    }
+
+    /** Long-press Turkish word selection (zero crash on empty text or whitespace). */
+    fun selectWordAtOffset(offset: Int): Boolean {
+        if (document.length == 0) {
+            selectionActionBar.dismiss()
+            return false
+        }
+        val selected = imeController.selectWordAt(offset)
+        if (selected) {
+            requestFocus()
+            showSelectionActionBar()
+            invalidate()
+        } else {
+            selectionActionBar.dismiss()
+        }
+        return selected
+    }
+
+    private fun handleLongPress(xPx: Float, yPx: Float) {
+        if (document.length == 0) return
+        val offset = documentLayout.hitTest(document, xPx, scrollYPx + yPx, activeMeasurer)
+        if (selectWordAtOffset(offset)) {
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        }
+    }
+
+    internal fun showSelectionActionBar() {
+        if (!imeController.hasSelection) {
+            selectionActionBar.dismiss()
+            return
+        }
+        documentLayout.computeCursorGeometry(document, imeController.selMin, activeMeasurer, selStartGeom)
+        documentLayout.computeCursorGeometry(document, imeController.selMax, activeMeasurer, selEndGeom)
+        val centerX = if (selStartGeom.topYPt == selEndGeom.topYPt) {
+            (selStartGeom.xPt + selEndGeom.xPt) * 0.5f
+        } else {
+            width * 0.5f
+        }
+        val topViewY = selStartGeom.topYPt - scrollYPx
+        val bottomViewY = selEndGeom.bottomYPt - scrollYPx
+        selectionActionBar.show(this, centerX, topViewY, bottomViewY, imeController.readOnly)
+    }
+
+    fun isSelectionActionBarShowing(): Boolean = selectionActionBar.isVisible
+
+    fun performSelectionCopy() {
+        val text = imeController.getFullSelectedText()
+        if (!text.isNullOrEmpty()) {
+            clipboardManager()?.setPrimaryClip(ClipData.newPlainText("Tertap", text))
+        }
+        clearSelection()
+    }
+
+    fun performSelectionCut() {
+        if (imeController.readOnly) {
+            selectionActionBar.dismiss()
+            return
+        }
+        val cut = imeController.deleteSelectionForCut()
+        if (!cut.isNullOrEmpty()) {
+            clipboardManager()?.setPrimaryClip(ClipData.newPlainText("Tertap", cut))
+        }
+        selectionActionBar.dismiss()
+        invalidate()
+    }
+
+    fun performSelectionPaste() {
+        if (imeController.readOnly) {
+            selectionActionBar.dismiss()
+            return
+        }
+        val clip = clipboardManager()?.primaryClip
+        if (clip != null && clip.itemCount > 0) {
+            val coerced = clip.getItemAt(0)?.coerceToText(context)?.toString()
+            if (!coerced.isNullOrEmpty()) {
+                imeController.pasteText(coerced)
+            }
+        }
+        selectionActionBar.dismiss()
+        invalidate()
+    }
+
+    fun performSelectAll() {
+        if (document.length == 0) {
+            selectionActionBar.dismiss()
+            return
+        }
+        imeController.setSelectionExternally(0, document.length)
+        showSelectionActionBar()
+        invalidate()
+    }
+
+    private fun clipboardManager(): ClipboardManager? =
+        context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+
     // -------------------------------------------------------- internals
 
     private fun handleTap(xPx: Float, yPx: Float) {
+        selectionActionBar.dismiss()
         val offset = documentLayout.hitTest(document, xPx, scrollYPx + yPx, activeMeasurer)
         desiredVerticalXPx = -1f
         imeController.moveCursorExternally(offset)
@@ -1031,7 +1399,7 @@ class TertapEditorView @JvmOverloads constructor(
 
     private fun resetCursorBlink() {
         removeCallbacks(blinkRunnable)
-        if (isFocused && !imeController.readOnly) {
+        if (isFocused && !imeController.readOnly && !imeController.hasSelection) {
             cursorVisible = true
             postDelayed(blinkRunnable, CURSOR_BLINK_MS)
         } else {
@@ -1050,6 +1418,11 @@ class TertapEditorView @JvmOverloads constructor(
 
     companion object {
         const val CURSOR_BLINK_MS: Long = 530L
+        const val HANDLE_HIT_TARGET_DP: Float = 48f
+        private const val HANDLE_STEM_WIDTH_DP: Float = 1.5f
+        private const val HANDLE_TAB_SIZE_DP: Float = 11f
+        private const val SELECTION_HIGHLIGHT_COLOR: Int = 0x44C49A6C
+        private const val SELECTION_HANDLE_COLOR: Int = 0xFFC49A6C.toInt()
         private const val VIRTUAL_HYPHEN = "-"
         private const val DIVIDER_DISPLAY = "* * *"
 

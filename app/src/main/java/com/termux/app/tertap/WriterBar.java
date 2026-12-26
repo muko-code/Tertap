@@ -315,8 +315,8 @@ final class WriterBar extends PagerAdapter {
     }
 
     /**
-     * Builds the novel-style single-line hint: `“Rehber için [rehber] yaz [enter ↵]”`
-     * using clean [PillSpan] (`ReplacementSpan`) pills so spans never clip.
+     * Builds the clean single-line hint `Rehber için rehber yaz...` using only standard
+     * UTF-8/ASCII glyphs (no missing-glyph tofu boxes) with a sharp `0dp` highlight on `rehber`.
      */
     CharSequence buildCommandHint() {
         float density = owner.getResources().getDisplayMetrics().density;
@@ -324,7 +324,7 @@ final class WriterBar extends PagerAdapter {
         int muted = 0xFF55524C;
 
         int s0 = sb.length();
-        sb.append("“Rehber için ");
+        sb.append("Rehber için ");
         sb.setSpan(new android.text.style.ForegroundColorSpan(muted), s0, sb.length(),
             android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
 
@@ -334,18 +334,8 @@ final class WriterBar extends PagerAdapter {
             android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
 
         int s2 = sb.length();
-        sb.append(" yaz ");
+        sb.append(" yaz...");
         sb.setSpan(new android.text.style.ForegroundColorSpan(muted), s2, sb.length(),
-            android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-
-        int s3 = sb.length();
-        sb.append("enter ↵");
-        sb.setSpan(new PillSpan(0xFF0E0E0D, 0xFFE5E2DC, 0xFF1F1F1D, density, 5f, 0f), s3, sb.length(),
-            android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-
-        int s4 = sb.length();
-        sb.append("”");
-        sb.setSpan(new android.text.style.ForegroundColorSpan(muted), s4, sb.length(),
             android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
 
         return sb;

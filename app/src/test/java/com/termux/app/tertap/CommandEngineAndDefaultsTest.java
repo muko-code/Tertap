@@ -122,15 +122,13 @@ public class CommandEngineAndDefaultsTest {
         assertNotNull(activity.bar.input);
 
         assertEquals("~$ ", activity.bar.promptPrefix.getText().toString());
-        assertEquals("“Rehber için rehber yaz enter ↵”", activity.bar.hintOverlay.getText().toString());
+        assertEquals("Rehber için rehber yaz...", activity.bar.hintOverlay.getText().toString());
         assertEquals(View.VISIBLE, activity.bar.hintOverlay.getVisibility());
 
         android.text.Spanned spanned = (android.text.Spanned) activity.bar.hintOverlay.getText();
         WriterBar.PillSpan[] pills = spanned.getSpans(0, spanned.length(), WriterBar.PillSpan.class);
-        assertEquals(2, pills.length);
-        for (WriterBar.PillSpan pill : pills) {
-            assertEquals("Hint pill corners must be sharp 0dp", 0f, pill.radiusDp, 0.001f);
-        }
+        assertEquals(1, pills.length);
+        assertEquals("Hint pill corners must be sharp 0dp", 0f, pills[0].radiusDp, 0.001f);
 
         // Hint hides immediately as soon as user starts typing.
         activity.bar.input.setText("r");

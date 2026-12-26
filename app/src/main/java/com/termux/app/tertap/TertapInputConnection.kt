@@ -76,7 +76,22 @@ class TertapInputConnection(
     }
 
     override fun performContextMenuAction(id: Int): Boolean = when (id) {
-        android.R.id.selectAll -> controller.setSelection(0, controller.document.length)
+        android.R.id.selectAll -> {
+            editorView.performSelectAll()
+            true
+        }
+        android.R.id.copy -> {
+            editorView.performSelectionCopy()
+            true
+        }
+        android.R.id.cut -> {
+            editorView.performSelectionCut()
+            true
+        }
+        android.R.id.paste -> {
+            editorView.performSelectionPaste()
+            true
+        }
         else -> super.performContextMenuAction(id)
     }
 
