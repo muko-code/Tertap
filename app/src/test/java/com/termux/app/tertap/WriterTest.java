@@ -221,7 +221,7 @@ public class WriterTest {
         Book guide = activity.library.firstGuide();
         assertNotNull(guide);
         assertNull(activity.library.firstGuide());
-        activity.command("rehber");
+        activity.command("kılavuz");
         assertSame(guide, activity.book);
         assertEquals(3, guide.pages.size());
         assertEquals("Tertap", guide.author);
@@ -233,9 +233,138 @@ public class WriterTest {
         assertEquals(4, list.getCount());
         assertTrue(list.performItemClick(row, 2, 2));
         assertEquals(1, guide.lastPageIndex);
-        activity.command("rehber");
+        activity.command("kilavuz");
         assertSame(guide, activity.book);
     }
+
+    @Test @Config(sdk = 28, qualifiers = "w411dp-h891dp-xxhdpi")
+    public void guideSheetAccordionAndPrefill() {
+        activity.command("rehber");
+        assertNotNull(activity.activeGuideSheet);
+        assertTrue(activity.activeGuideSheet.dialog.isShowing());
+
+        GuideBottomSheet sheet = activity.activeGuideSheet;
+        assertEquals(android.view.ViewGroup.LayoutParams.WRAP_CONTENT, sheet.root.getLayoutParams().height);
+        assertEquals(android.view.ViewGroup.LayoutParams.WRAP_CONTENT, sheet.scrollView.getLayoutParams().height);
+        assertFalse(sheet.scrollView.isFillViewport());
+
+        android.view.View designSheet = sheet.dialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
+        assertNotNull(designSheet);
+        assertEquals(android.view.ViewGroup.LayoutParams.WRAP_CONTENT, designSheet.getLayoutParams().height);
+        com.google.android.material.bottomsheet.BottomSheetBehavior<android.view.View> behavior =
+            com.google.android.material.bottomsheet.BottomSheetBehavior.from(designSheet);
+        assertTrue(behavior.isFitToContents());
+        assertTrue(behavior.getSkipCollapsed());
+
+        // All 5 categories start collapsed.
+        for (CommandRegistry.Category cat : CommandRegistry.Category.values()) {
+            android.view.View items = sheet.listContainer.findViewWithTag("items:" + cat.name());
+            assertNotNull(items);
+            assertEquals(android.view.View.GONE, items.getVisibility());
+        }
+
+        // Measure collapsed vs expanded height to ensure no dead space and maxHeight cap.
+        int widthSpec = android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY);
+        int unspecified = android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED);
+        sheet.scrollView.measure(widthSpec, unspecified);
+        int collapsedHeight = sheet.scrollView.getMeasuredHeight();
+        sheet.scrollView.layout(0, 0, 1080, collapsedHeight);
+
+        android.view.View fileHeader = sheet.listContainer.findViewWithTag("category:FILE_SESSION");
+        android.view.View fileItems = sheet.listContainer.findViewWithTag("items:FILE_SESSION");
+        fileHeader.performClick();
+        assertEquals(android.view.View.VISIBLE, fileItems.getVisibility());
+        sheet.scrollView.measure(widthSpec, unspecified);
+        int expandedHeight = sheet.scrollView.getMeasuredHeight();
+        sheet.scrollView.layout(0, 0, 1080, expandedHeight);
+        assertTrue("expanded=" + expandedHeight + " collapsed=" + collapsedHeight + " max=" + sheet.scrollView.maxHeight,
+            expandedHeight > collapsedHeight);
+        assertTrue(expandedHeight <= sheet.scrollView.maxHeight);
+
+        fileHeader.performClick();
+        assertEquals(android.view.View.GONE, fileItems.getVisibility());
+        sheet.scrollView.measure(widthSpec, unspecified);
+        assertEquals(collapsedHeight, sheet.scrollView.getMeasuredHeight());
+
+        // Tapping a parameterized command closes the sheet and prefills only the real prefix.
+        android.view.View pageHeader = sheet.listContainer.findViewWithTag("category:PAGE_CHAPTER");
+        pageHeader.performClick();
+        android.view.View sayfaNoRow = sheet.listContainer.findViewWithTag("cmd:sayfa <no>");
+        assertNotNull(sayfaNoRow);
+        sayfaNoRow.performClick();
+        assertFalse(sheet.dialog.isShowing());
+        assertEquals(1, activity.bar.pager.getCurrentItem());
+        assertNotNull(activity.bar.input);
+        assertEquals("sayfa ", activity.bar.input.getText().toString());
+        assertEquals(android.view.View.GONE, activity.bar.hintContainer.getVisibility());
+
+        activity.bar.input.setText("");
+        assertEquals(android.view.View.VISIBLE, activity.bar.hintContainer.getVisibility());
+
+        // Aliases yardim / ? also open ~/rehber.
+        activity.command("yardim");
+        assertTrue(activity.activeGuideSheet.dialog.isShowing());
+        activity.activeGuideSheet.dialog.dismiss();
+        activity.command("?");
+        assertTrue(activity.activeGuideSheet.dialog.isShowing());
+        activity.activeGuideSheet.dialog.dismiss();
+    }
+
+    @Test public void centralizedCommandsAndTransfer() throws Exception {
+        activity.command("boyut 20");
+        assertEquals(20f, activity.size, 0.01f);
+        activity.command("punto 18");
+        assertEquals(18f, activity.size, 0.01f);
+
+        activity.command("yazı kitap");
+        assertTrue(activity.bookFont);
+        assertTrue(HyphenatedParagraphView.bookFont);
+        activity.command("yazı terminal");
+        assertFalse(activity.bookFont);
+        assertFalse(HyphenatedParagraphView.bookFont);
+        activity.command("yazi kitap");
+        assertTrue(activity.bookFont);
+        activity.command("yazi sade");
+        assertFalse(activity.bookFont);
+
+        activity.command("esneklik kapat");
+        assertFalse(activity.flexibility);
+        activity.command("esneklik ac");
+        assertTrue(activity.flexibility);
+
+        activity.command("hizala sol");
+        assertEquals(Align.L, b.page().lines.get(0).align);
+        activity.command("hizala orta");
+        assertEquals(Align.C, b.page().lines.get(0).align);
+        activity.command("hizala sag");
+        assertEquals(Align.R, b.page().lines.get(0).align);
+        activity.command("hizala yasli");
+        assertEquals(Align.J, b.page().lines.get(0).align);
+
+        activity.library.addBook(b);
+        activity.command("bölüm");
+        assertEquals(2, b.pages.size());
+        activity.command("isim Güncel Ad");
+        assertEquals("Güncel Ad", b.title);
+        activity.command("kaydet");
+
+        activity.command("yeni İkinci Kitap");
+        assertEquals("İkinci Kitap", activity.book.title);
+        activity.command("ac guncel");
+        assertEquals("Güncel Ad", activity.book.title);
+
+        String json = BookTransfer.toTertapJson(b);
+        Book importedJson = BookTransfer.fromContent(json, "Yedek");
+        assertEquals("Güncel Ad", importedJson.title);
+        assertNotEquals(b.id, importedJson.id);
+
+        String plain = BookTransfer.toPlainText(b);
+        assertTrue(plain.contains("Güncel Ad"));
+        Book importedTxt = BookTransfer.fromContent("Birinci satır\nİkinci satır", "Notlar");
+        assertEquals("Notlar", importedTxt.title);
+        assertEquals(2, importedTxt.page().lines.size());
+    }
+
     @Test public void passiveRowsAndRawHistory() throws Exception {
         String text = "Bir kırtasiyenin karşısındaki ağaç";
         activity.editor.current().append(text + "\n" + text);

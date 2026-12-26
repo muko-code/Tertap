@@ -42,6 +42,28 @@ final class Library {
         return null;
     }
 
+    Book findByQuery(String query) {
+        String q = CommandRegistry.normalize(query == null ? "" : query.trim());
+        if (q.isEmpty()) return null;
+        try {
+            int index = Integer.parseInt(q);
+            if (index >= 1 && index <= books.size()) return books.get(index - 1);
+        } catch (NumberFormatException ignored) {}
+        for (Book b : books) {
+            if (CommandRegistry.normalize(b.title).equals(q)) return b;
+        }
+        for (Book b : books) {
+            if (CommandRegistry.normalize(b.title).contains(q)) return b;
+        }
+        return null;
+    }
+
+    void addBook(Book book) {
+        if (book == null) return;
+        books.add(book);
+        refresh();
+    }
+
     Book latestCompleted() {
         for (Book b : books) if (b.status == Status.COMPLETED) return b;
         return null;

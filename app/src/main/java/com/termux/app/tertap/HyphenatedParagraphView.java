@@ -62,8 +62,11 @@ final class HyphenatedParagraphView extends View {
             context.getResources().getDisplayMetrics());
     }
 
+    static volatile boolean bookFont;
+
     static Typeface face(Type type) {
-        return Typeface.create(Typeface.MONOSPACE, type == Type.H1 || type == Type.H2 ?
+        Typeface family = bookFont ? Typeface.SERIF : Typeface.MONOSPACE;
+        return Typeface.create(family, type == Type.H1 || type == Type.H2 ?
             Typeface.BOLD : Typeface.NORMAL);
     }
 

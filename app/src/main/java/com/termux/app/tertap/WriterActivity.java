@@ -1,12 +1,16 @@
 package com.termux.app.tertap;
 
 import android.app.AlertDialog;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.net.Uri;
 import android.os.Bundle;
 import android.view.*;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.graphics.Insets;
 import androidx.core.view.*;
@@ -23,11 +27,37 @@ public class WriterActivity extends AppCompatActivity {
     DrawerLayout drawer;
     WriterBar bar;
     SharedPreferences prefs;
+    GuideBottomSheet activeGuideSheet;
     private TextView strip, statusTitle;
     private boolean ime;
+    private boolean pendingExportTxt;
     float size;
     boolean hyphens;
+    boolean bookFont;
+    boolean flexibility;
     static final Locale TR = new Locale("tr", "TR");
+
+    private final ActivityResultLauncher<Intent> exportLauncher =
+        registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
+            if (result.getResultCode() != RESULT_OK || result.getData() == null || book == null) return;
+            Uri uri = result.getData().getData();
+            if (uri == null) return;
+            boolean ok = BookTransfer.exportToUri(this, book, uri, pendingExportTxt);
+            note(ok ? "Dışa aktarıldı" : "Dışa aktarılamadı");
+        });
+
+    private final ActivityResultLauncher<Intent> importLauncher =
+        registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
+            if (result.getResultCode() != RESULT_OK || result.getData() == null) return;
+            Uri uri = result.getData().getData();
+            if (uri == null) return;
+            Book imported = BookTransfer.importFromUri(this, uri);
+            if (imported == null) { note("İçe aktarılamadı"); return; }
+            if (!saves.save(imported)) return;
+            library.addBook(imported);
+            open(imported, -1, 0, false);
+            note("İçe aktarıldı");
+        });
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -50,6 +80,9 @@ public class WriterActivity extends AppCompatActivity {
         prefs = getSharedPreferences("writer", MODE_PRIVATE);
         size = prefs.getFloat("size", 15f);
         hyphens = prefs.getBoolean("hyphens", true);
+        bookFont = prefs.getBoolean("bookFont", false);
+        flexibility = prefs.getBoolean("flexibility", true);
+        HyphenatedParagraphView.bookFont = bookFont;
         strip = findViewById(R.id.writer_status);
         statusTitle = findViewById(R.id.status_title);
         findViewById(R.id.status_row).addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
@@ -121,6 +154,9 @@ public class WriterActivity extends AppCompatActivity {
     }
 
     @Override protected void onDestroy() {
+        if (activeGuideSheet != null && activeGuideSheet.dialog.isShowing()) {
+            activeGuideSheet.dialog.dismiss();
+        }
         saves.shutdown();
         super.onDestroy();
     }
@@ -403,70 +439,121 @@ public class WriterActivity extends AppCompatActivity {
     }
 
     static String normalize(String word) {
-        return word.toLowerCase(TR).replace('ı','i').replace('ö','o').replace('ü','u').replace('ç','c');
+        return CommandRegistry.normalize(word);
+    }
+
+    boolean requireBook() {
+        if (book != null) return true;
+        note("Önce kitap açın");
+        return false;
+    }
+
+    boolean isBookLocked() {
+        return locked();
+    }
+
+    void openGuideSheet() {
+        hideKeyboard();
+        drawer.closeDrawers();
+        if (activeGuideSheet != null && activeGuideSheet.dialog.isShowing()) {
+            activeGuideSheet.dialog.dismiss();
+        }
+        activeGuideSheet = GuideBottomSheet.show(this, prefix -> bar.prefill(prefix));
+    }
+
+    void openGuideBook() {
+        Book guide = library.guide();
+        if (guide != null) {
+            open(guide, -1, 0, false);
+            if (book == guide) note("Tertap Rehberi açıldı");
+        }
+    }
+
+    void openLibraryDrawer() {
+        hideKeyboard();
+        bar.pager.setCurrentItem(0, false);
+        library.refresh();
+        drawer.openDrawer(Gravity.START);
+    }
+
+    void createBookCommand(String title) {
+        if (title.isEmpty()) {
+            library.metadata(null, false);
+            return;
+        }
+        if (!saves.flush()) return;
+        Book created = new Book(title);
+        created.author = prefs.getString("defaultAuthor", "");
+        if (!saves.save(created)) return;
+        library.addBook(created);
+        open(created, -1, 0, true);
+        note("Kitap oluşturuldu");
+    }
+
+    void openBookCommand(String query) {
+        if (query.isEmpty()) {
+            openLibraryDrawer();
+            return;
+        }
+        Book found = library.findByQuery(query);
+        if (found == null) {
+            note("Kitap bulunamadı");
+            return;
+        }
+        open(found, -1, 0, false);
+    }
+
+    void setBookFont(boolean enabled) {
+        bookFont = enabled;
+        HyphenatedParagraphView.bookFont = enabled;
+        prefs.edit().putBoolean("bookFont", enabled).apply();
+        editor.restyle();
+    }
+
+    void setFlexibility(boolean enabled) {
+        flexibility = enabled;
+        prefs.edit().putBoolean("flexibility", enabled).apply();
+        editor.restyle();
+    }
+
+    void alignCurrentParagraph(Align align) {
+        boolean passive = editor.current() == null;
+        if (passive) editor.activate();
+        if (editor.current() != null) editor.format(align);
+        if (passive) editor.deactivate();
+        note("Hizalama güncellendi");
+    }
+
+    void deleteCurrentPage() {
+        deletePage();
+    }
+
+    void pauseCurrentBook() {
+        pauseBook();
+    }
+
+    void showBookInfo() {
+        info();
+    }
+
+    void startExportBook(boolean asTxt) {
+        if (!saves.flush()) return;
+        pendingExportTxt = asTxt;
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType(asTxt ? "text/plain" : "application/json");
+        intent.putExtra(Intent.EXTRA_TITLE, BookTransfer.safeFileName(book.title, asTxt ? ".txt" : ".tertap"));
+        exportLauncher.launch(intent);
+    }
+
+    void startImportBook() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        importLauncher.launch(intent);
     }
 
     void command(String raw) {
-        String[] parts = raw.split("\\s+", 2);
-        String cmd = normalize(parts[0]);
-        String arg = parts.length == 2 ? parts[1].trim() : "";
-        try {
-            switch (cmd) {
-                case "rehber":
-                    Book guide = library.guide();
-                    if (guide != null) {
-                        open(guide, -1, 0, false);
-                        if (book == guide) note("Tertap Rehberi açıldı");
-                    }
-                    return;
-                case "yardim":
-                    message("Komutlar", "duraklat (kapat)\nbitir · devam\nsayfa · sayfa N · sayfa sil\nbölüm başlık\npunto 10–32\ntireleme aç / kapat\nad yeni ad · yazar ad\nrehber · bilgi · yardım");
-                    return;
-                case "punto":
-                    int n = Integer.parseInt(arg);
-                    if (n < 10 || n > 32) { note("Punto 10–32 olmalı"); return; }
-                    zoom(n, hyphens);
-                    note(n + "pt");
-                    return;
-                case "tireleme":
-                    String option = normalize(arg);
-                    if (!option.equals("ac") && !option.equals("kapat")) { note("tireleme aç / kapat"); return; }
-                    zoom(size, option.equals("ac"));
-                    note(hyphens ? "Tireleme açık" : "Tireleme kapalı");
-                    return;
-            }
-            if (book == null && cmd.equals("devam")) {
-                Book completed = library.latestCompleted();
-                if (completed == null) note("Tamamlanmış kitap yok");
-                else resume(completed);
-                return;
-            }
-            if (book == null) { note("Önce kitap açın"); return; }
-            switch (cmd) {
-                case "kapat": case "duraklat": pauseBook(); return;
-                case "bitir": if (!locked()) library.metadata(book, true); return;
-                case "devam": resume(book); return;
-                case "sayfa":
-                    if (arg.isEmpty()) jump();
-                    else if (normalize(arg).equals("sil")) { if (!locked()) deletePage(); }
-                    else go(Integer.parseInt(arg) - 1);
-                    return;
-                case "bolum":
-                    if (locked()) return;
-                    if (arg.isEmpty()) note("Bölüm adı gerekli");
-                    else { addPage(arg); note("Bölüm eklendi"); }
-                    return;
-                case "ad":
-                    if (arg.isEmpty()) note("Kitap adı gerekli");
-                    else if (library.update(book, arg, book.author, false)) note("Ad değiştirildi");
-                    return;
-                case "yazar":
-                    if (arg.isEmpty()) note("Yazar adı gerekli");
-                    else if (library.update(book, book.title, arg, false)) note("Yazar kaydedildi");
-                    return;
-                case "bilgi": info(); return;
-                default: note("Komutlar için yardım yazın");
-            }
-        } catch (NumberFormatException e) { note("Geçerli bir sayı girin"); }
+        CommandRegistry.execute(this, raw);
     }
 }
