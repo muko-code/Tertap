@@ -357,4 +357,101 @@ internal object TertapAndroidBridge {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
     }
+
+    /** Creates an SAF `ACTION_CREATE_DOCUMENT` intent prefilled with a safe A5 `.pdf` filename. */
+    @JvmStatic
+    fun createExportPdfIntent(title: String?): Intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+        addCategory(Intent.CATEGORY_OPENABLE)
+        type = "application/pdf"
+        putExtra(Intent.EXTRA_TITLE, com.tertap.core.editor.A5Paginator.safePdfFileName(title))
+    }
+
+    /** Creates an SAF `ACTION_CREATE_DOCUMENT` intent prefilled with a safe 300 DPI `.png` filename. */
+    @JvmStatic
+    fun createExportPngIntent(title: String?, pageNumber: Int): Intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+        addCategory(Intent.CATEGORY_OPENABLE)
+        type = "image/png"
+        putExtra(Intent.EXTRA_TITLE, com.tertap.core.editor.A5Paginator.safePngFileName(title, pageNumber))
+    }
+
+    /** Removes old temporary `.pdf` / `.png` files from `cacheDir/shared/` before staging a fresh export. */
+    @JvmStatic
+    fun cleanupTempExports(shareDir: File) {
+        val existing = shareDir.listFiles() ?: return
+        for (f in existing) {
+            if (!f.isFile) continue
+            val lower = f.name.lowercase(java.util.Locale.US)
+            if (lower.endsWith(".pdf") || lower.endsWith(".png")) {
+                f.delete()
+            }
+        }
+    }
+
+    /** Stages a print-ready A5 `.pdf` under `cacheDir/shared/` and builds a `FileProvider` share Intent. */
+    @JvmStatic
+    @Throws(IOException::class)
+    fun createSharePdfIntent(
+        context: Context,
+        title: String?,
+        result: com.tertap.core.editor.A5PaginationResult,
+        renderer: A5PageRenderer,
+    ): Intent {
+        val shareDir = ensureShareDir(context)
+        cleanupTempExports(shareDir)
+        val fileName = com.tertap.core.editor.A5Paginator.safePdfFileName(title)
+        val staged = File(shareDir, fileName)
+        FileOutputStream(staged).use { out ->
+            renderer.renderPdf(result, out)
+            out.fd.sync()
+        }
+        return buildShareFileIntent(context, staged, "application/pdf", title ?: "Tertap", fileName)
+    }
+
+    /** Stages a 300 DPI A5 `.png` under `cacheDir/shared/` and builds a `FileProvider` share Intent. */
+    @JvmStatic
+    @Throws(IOException::class)
+    fun createSharePngIntent(
+        context: Context,
+        title: String?,
+        page: com.tertap.core.editor.A5Page,
+        spec: com.tertap.core.editor.A5PrintSpec,
+        renderer: A5PageRenderer,
+    ): Intent {
+        val shareDir = ensureShareDir(context)
+        cleanupTempExports(shareDir)
+        val fileName = com.tertap.core.editor.A5Paginator.safePngFileName(title, page.pageNumber)
+        val staged = File(shareDir, fileName)
+        FileOutputStream(staged).use { out ->
+            renderer.renderPng(page, spec, out)
+            out.fd.sync()
+        }
+        return buildShareFileIntent(context, staged, "image/png", title ?: "Tertap", fileName)
+    }
+
+    private fun ensureShareDir(context: Context): File {
+        val shareDir = File(context.cacheDir, "shared")
+        if (!shareDir.exists() && !shareDir.mkdirs() && !shareDir.isDirectory) {
+            throw IOException("Paylaşım önbelleği oluşturulamadı")
+        }
+        return shareDir
+    }
+
+    private fun buildShareFileIntent(
+        context: Context,
+        staged: File,
+        mimeType: String,
+        subject: String,
+        fileName: String,
+    ): Intent {
+        val authority = "${BuildConfig.APPLICATION_ID}.fileprovider"
+        val contentUri = FileProvider.getUriForFile(context, authority, staged)
+        return Intent(Intent.ACTION_SEND).apply {
+            type = mimeType
+            putExtra(Intent.EXTRA_STREAM, contentUri)
+            putExtra(Intent.EXTRA_SUBJECT, subject)
+            putExtra(Intent.EXTRA_TITLE, fileName)
+            clipData = ClipData.newRawUri(fileName, contentUri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
 }

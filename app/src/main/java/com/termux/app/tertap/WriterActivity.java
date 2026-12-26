@@ -19,6 +19,10 @@ import com.tertap.core.storage.TertapFile;
 import com.tertap.core.text.Graphemes;
 import com.tertap.core.document.StyledParagraph;
 import com.tertap.core.document.TertapDocument;
+import com.tertap.core.editor.A5Page;
+import com.tertap.core.editor.A5PaginationResult;
+import com.tertap.core.editor.A5PrintSpec;
+import com.tertap.core.editor.A5SourceParagraph;
 import com.tertap.core.editor.ParagraphAlign;
 import com.tertap.core.editor.ParagraphFormat;
 import com.tertap.core.text.TurkishTextRules;
@@ -26,12 +30,18 @@ import com.tertap.core.typography.FontMode;
 import com.tertap.core.typography.FontState;
 import com.tertap.core.typography.TertapTypography;
 import com.termux.R;
+import java.io.OutputStream;
 import java.util.*;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import static com.termux.app.tertap.Book.*;
 
 public class WriterActivity extends AppCompatActivity {
     static final int REQ_OPEN_TERTAP = 2001;
     static final int REQ_EXPORT_TERTAP = 2002;
+    static final int REQ_EXPORT_PDF = 2003;
+    static final int REQ_EXPORT_PNG = 2004;
 
     Book book;
     BookStore store;
@@ -44,6 +54,15 @@ public class WriterActivity extends AppCompatActivity {
     SharedPreferences prefs;
     TertapFontManager fonts;
     private Book pendingExportBook;
+    private A5BookExportSnapshot pendingExportPdfSnapshot;
+    private A5Page pendingExportPngPage;
+    private A5PrintSpec pendingExportPngSpec;
+    private final ExecutorService ownedExportExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "tertap-a5-export");
+        t.setDaemon(true);
+        return t;
+    });
+    Executor exportExecutorForTest;
     private TextView strip, statusTitle;
     private boolean ime;
     private boolean syncingEditor;
@@ -255,10 +274,180 @@ public class WriterActivity extends AppCompatActivity {
         }
     }
 
+    private Executor exportExecutor() {
+        return exportExecutorForTest != null ? exportExecutorForTest : ownedExportExecutor;
+    }
+
+    private void postUiIfAlive(Runnable action) {
+        if (isFinishing() || isDestroyed()) return;
+        if (exportExecutorForTest != null && android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            action.run();
+            return;
+        }
+        runOnUiThread(() -> {
+            if (!isFinishing() && !isDestroyed()) action.run();
+        });
+    }
+
+    /** Captures an immutable book snapshot + global cursor offset on the UI thread for background A5 export. */
+    A5BookExportSnapshot captureBookExportSnapshot(Book target) {
+        if (target == book) saves.flushNow();
+        List<A5SourceParagraph> paragraphs = new ArrayList<>();
+        int docOffset = 0;
+        int cursorCharOffset = 0;
+        boolean cursorFound = false;
+
+        int targetPageIdx = Math.max(0, Math.min(target.lastPageIndex, target.pages.size() - 1));
+        for (int pIdx = 0; pIdx < target.pages.size(); pIdx++) {
+            Page page = target.pages.get(pIdx);
+            TertapDocument pageDoc = store.documentForPage(target, pIdx);
+            int targetRowIdx = Math.max(0, Math.min(target.lastCursorParagraphIndex, page.lines.size() - 1));
+            for (int rIdx = 0; rIdx < page.lines.size(); rIdx++) {
+                Paragraph p = page.lines.get(rIdx);
+                StyledParagraph sp = rIdx < pageDoc.getParagraphCount()
+                    ? pageDoc.paragraph(rIdx)
+                    : StyledParagraph.plain(p.text);
+                ParagraphFormat fmt = new ParagraphFormat(toParagraphAlign(p.align), p.indent);
+                paragraphs.add(new A5SourceParagraph(sp, fmt));
+                if (!cursorFound && pIdx == targetPageIdx && rIdx == targetRowIdx) {
+                    int clampedLocal = Math.max(0, Math.min(target.lastCursorOffset, sp.getLength()));
+                    cursorCharOffset = docOffset + clampedLocal;
+                    cursorFound = true;
+                }
+                docOffset += sp.getLength() + 1;
+            }
+        }
+        return new A5BookExportSnapshot(
+            target.title,
+            target.author,
+            paragraphs,
+            cursorCharOffset,
+            hyphens,
+            letterFlex
+        );
+    }
+
+    void sharePdf(Book target) {
+        if (target == null) { fail("Önce kitap açın"); return; }
+        A5BookExportSnapshot snapshot = captureBookExportSnapshot(target);
+        feedback("pdf hazırlanıyor...", false);
+        exportExecutor().execute(() -> {
+            try {
+                A5PageRenderer renderer = new A5PageRenderer(getApplicationContext());
+                A5PaginationResult result = renderer.paginate(snapshot);
+                Intent send = TertapAndroidBridge.createSharePdfIntent(
+                    getApplicationContext(), snapshot.getTitle(), result, renderer);
+                postUiIfAlive(() -> {
+                    feedback("pdf hazır (" + result.getBodyPageCount() + " sayfa)", false);
+                    try {
+                        startActivity(Intent.createChooser(send, "A5 PDF paylaş"));
+                    } catch (Exception ex) {
+                        feedback("paylaşılamadı", true);
+                    }
+                });
+            } catch (Exception ex) {
+                android.util.Log.e("Tertap", "PDF paylaşımı başarısız", ex);
+                postUiIfAlive(() -> feedback("pdf hazırlanamadı", true));
+            }
+        });
+    }
+
+    boolean sharePng(Book target, Integer requestedPage) {
+        if (target == null) return fail("Önce kitap açın");
+        if (requestedPage != null && requestedPage < 1) {
+            return fail("sayfa bulunamadı: " + requestedPage);
+        }
+        A5BookExportSnapshot snapshot = captureBookExportSnapshot(target);
+        feedback("png hazırlanıyor...", false);
+        exportExecutor().execute(() -> {
+            try {
+                A5PageRenderer renderer = new A5PageRenderer(getApplicationContext());
+                A5PaginationResult result = renderer.paginate(snapshot);
+                A5Page page = requestedPage != null
+                    ? result.bodyPage(requestedPage)
+                    : result.findPageForCharOffset(snapshot.getCursorCharOffset());
+                if (page == null) {
+                    postUiIfAlive(() -> feedback("sayfa bulunamadı: " + requestedPage, true));
+                    return;
+                }
+                Intent send = TertapAndroidBridge.createSharePngIntent(
+                    getApplicationContext(), snapshot.getTitle(), page, result.getSpec(), renderer);
+                postUiIfAlive(() -> {
+                    feedback("png hazır (sayfa " + page.getPageNumber() + ")", false);
+                    try {
+                        startActivity(Intent.createChooser(send, "A5 PNG paylaş"));
+                    } catch (Exception ex) {
+                        feedback("paylaşılamadı", true);
+                    }
+                });
+            } catch (Exception ex) {
+                android.util.Log.e("Tertap", "PNG paylaşımı başarısız", ex);
+                postUiIfAlive(() -> feedback("png hazırlanamadı", true));
+            }
+        });
+        return true;
+    }
+
+    void requestExportPdf(Book target) {
+        if (target == null) { fail("Önce kitap açın"); return; }
+        pendingExportPdfSnapshot = captureBookExportSnapshot(target);
+        try {
+            startActivityForResult(TertapAndroidBridge.createExportPdfIntent(target.title), REQ_EXPORT_PDF);
+        } catch (Exception ex) {
+            pendingExportPdfSnapshot = null;
+            feedback("dosya kaydedici açılamadı", true);
+        }
+    }
+
+    boolean requestExportPng(Book target, Integer requestedPage) {
+        if (target == null) return fail("Önce kitap açın");
+        if (requestedPage != null && requestedPage < 1) {
+            return fail("sayfa bulunamadı: " + requestedPage);
+        }
+        A5BookExportSnapshot snapshot = captureBookExportSnapshot(target);
+        feedback("png hazırlanıyor...", false);
+        exportExecutor().execute(() -> {
+            try {
+                A5PageRenderer renderer = new A5PageRenderer(getApplicationContext());
+                A5PaginationResult result = renderer.paginate(snapshot);
+                A5Page page = requestedPage != null
+                    ? result.bodyPage(requestedPage)
+                    : result.findPageForCharOffset(snapshot.getCursorCharOffset());
+                if (page == null) {
+                    postUiIfAlive(() -> feedback("sayfa bulunamadı: " + requestedPage, true));
+                    return;
+                }
+                postUiIfAlive(() -> {
+                    pendingExportPngPage = page;
+                    pendingExportPngSpec = result.getSpec();
+                    try {
+                        startActivityForResult(
+                            TertapAndroidBridge.createExportPngIntent(snapshot.getTitle(), page.getPageNumber()),
+                            REQ_EXPORT_PNG
+                        );
+                    } catch (Exception ex) {
+                        pendingExportPngPage = null;
+                        pendingExportPngSpec = null;
+                        feedback("dosya kaydedici açılamadı", true);
+                    }
+                });
+            } catch (Exception ex) {
+                android.util.Log.e("Tertap", "PNG hazırlama başarısız", ex);
+                postUiIfAlive(() -> feedback("png hazırlanamadı", true));
+            }
+        });
+        return true;
+    }
+
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (resultCode != RESULT_OK || data == null || data.getData() == null) {
             if (requestCode == REQ_EXPORT_TERTAP) pendingExportBook = null;
+            else if (requestCode == REQ_EXPORT_PDF) pendingExportPdfSnapshot = null;
+            else if (requestCode == REQ_EXPORT_PNG) {
+                pendingExportPngPage = null;
+                pendingExportPngSpec = null;
+            }
             return;
         }
         Uri uri = data.getData();
@@ -275,6 +464,48 @@ public class WriterActivity extends AppCompatActivity {
                 android.util.Log.e("Tertap", "Dışa aktarma başarısız", ex);
                 note("Dışa aktarılamadı");
             }
+        } else if (requestCode == REQ_EXPORT_PDF) {
+            A5BookExportSnapshot snapshot = pendingExportPdfSnapshot;
+            pendingExportPdfSnapshot = null;
+            if (snapshot == null && book != null) snapshot = captureBookExportSnapshot(book);
+            if (snapshot == null) return;
+            final A5BookExportSnapshot jobSnapshot = snapshot;
+            feedback("pdf hazırlanıyor...", false);
+            exportExecutor().execute(() -> {
+                try {
+                    A5PageRenderer renderer = new A5PageRenderer(getApplicationContext());
+                    A5PaginationResult result = renderer.paginate(jobSnapshot);
+                    try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+                        if (out == null) throw new java.io.IOException("Hedef dosya açılamadı");
+                        renderer.renderPdf(result, out);
+                    }
+                    postUiIfAlive(() -> feedback("pdf hazır (" + result.getBodyPageCount() + " sayfa)", false));
+                } catch (Exception ex) {
+                    android.util.Log.e("Tertap", "PDF dışa aktarma başarısız", ex);
+                    postUiIfAlive(() -> feedback("pdf kaydedilemedi", true));
+                }
+            });
+        } else if (requestCode == REQ_EXPORT_PNG) {
+            A5Page page = pendingExportPngPage;
+            A5PrintSpec spec = pendingExportPngSpec != null ? pendingExportPngSpec : A5PrintSpec.DEFAULT;
+            pendingExportPngPage = null;
+            pendingExportPngSpec = null;
+            if (page == null) return;
+            final A5Page targetPage = page;
+            final A5PrintSpec targetSpec = spec;
+            exportExecutor().execute(() -> {
+                try {
+                    A5PageRenderer renderer = new A5PageRenderer(getApplicationContext());
+                    try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+                        if (out == null) throw new java.io.IOException("Hedef dosya açılamadı");
+                        renderer.renderPng(targetPage, targetSpec, out);
+                    }
+                    postUiIfAlive(() -> feedback("png hazır (sayfa " + targetPage.getPageNumber() + ")", false));
+                } catch (Exception ex) {
+                    android.util.Log.e("Tertap", "PNG dışa aktarma başarısız", ex);
+                    postUiIfAlive(() -> feedback("png kaydedilemedi", true));
+                }
+            });
         }
     }
 
@@ -286,6 +517,8 @@ public class WriterActivity extends AppCompatActivity {
     private String feedbackText;
     private long feedbackUntil;
     private final Runnable clearFeedback = () -> { feedbackText = null; status(); };
+
+    String lastFeedback() { return feedbackText; }
 
     void feedback(String message, boolean error) {
         feedbackText = message;
@@ -330,6 +563,7 @@ public class WriterActivity extends AppCompatActivity {
             activeGuideSheet.dismiss();
         }
         activeGuideSheet = null;
+        ownedExportExecutor.shutdownNow();
         if (editorView != null) editorView.getTypesetPipeline().shutdown();
         saves.shutdown();
         super.onDestroy();
@@ -1159,17 +1393,9 @@ public class WriterActivity extends AppCompatActivity {
                     return true;
                 case "gonder":
                 case "paylas":
-                    String fmt = normalize(arg);
-                    if (fmt.isEmpty() || fmt.equals("tertap")) shareTertap(book);
-                    else if (fmt.equals("txt")) shareTxt(book);
-                    else return usageError(cmd);
-                    return true;
+                    return handleShareCommand(cmd, arg);
                 case "disa":
-                    if (arg.isEmpty() || normalize(arg).equals("aktar")) {
-                        requestExportDocument(book);
-                        return true;
-                    }
-                    return usageError(cmd);
+                    return handleExportCommand(cmd, arg);
                 case "bilgi":
                 case "istatistik":
                     info();
@@ -1180,6 +1406,49 @@ public class WriterActivity extends AppCompatActivity {
         } catch (NumberFormatException e) {
             return usageError(cmd);
         }
+    }
+
+    private boolean handleShareCommand(String cmd, String arg) {
+        if (arg.isEmpty()) { shareTertap(book); return true; }
+        String[] tokens = arg.trim().split("\\s+");
+        String fmt = normalize(tokens[0]);
+        if (tokens.length == 1) {
+            if (fmt.equals("tertap")) { shareTertap(book); return true; }
+            if (fmt.equals("txt")) { shareTxt(book); return true; }
+            if (fmt.equals("pdf")) { sharePdf(book); return true; }
+            if (fmt.equals("png")) return sharePng(book, null);
+            return usageError(cmd);
+        }
+        if (tokens.length == 2 && fmt.equals("png")) {
+            int pageNo = Integer.parseInt(tokens[1]);
+            return sharePng(book, pageNo);
+        }
+        return usageError(cmd);
+    }
+
+    private boolean handleExportCommand(String cmd, String arg) {
+        if (arg.isEmpty()) { requestExportDocument(book); return true; }
+        String[] rawTokens = arg.trim().split("\\s+");
+        int idx = 0;
+        if (normalize(rawTokens[0]).equals("aktar")) {
+            idx = 1;
+        } else {
+            return usageError(cmd);
+        }
+        int remaining = rawTokens.length - idx;
+        if (remaining == 0) { requestExportDocument(book); return true; }
+        String fmt = normalize(rawTokens[idx]);
+        if (remaining == 1) {
+            if (fmt.equals("tertap")) { requestExportDocument(book); return true; }
+            if (fmt.equals("pdf")) { requestExportPdf(book); return true; }
+            if (fmt.equals("png")) return requestExportPng(book, null);
+            return usageError(cmd);
+        }
+        if (remaining == 2 && fmt.equals("png")) {
+            int pageNo = Integer.parseInt(rawTokens[idx + 1]);
+            return requestExportPng(book, pageNo);
+        }
+        return usageError(cmd);
     }
 
     private boolean stepPage(int delta) {
