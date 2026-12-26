@@ -13,4 +13,22 @@
         <item name="android:fontFamily">monospace</item>
         <item name="android:textStyle">bold</item>
     </style>
+
+    <style name="TertapSharpCornerOverlay" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">0dp</item>
+    </style>
+
+    <style name="TertapModalBottomSheet" parent="Widget.MaterialComponents.BottomSheet.Modal">
+        <item name="shapeAppearanceOverlay">@style/TertapSharpCornerOverlay</item>
+        <item name="backgroundTint">#000000</item>
+        <item name="android:elevation">0dp</item>
+    </style>
+
+    <style name="TertapBottomSheetTheme" parent="Theme.MaterialComponents.BottomSheetDialog">
+        <item name="bottomSheetStyle">@style/TertapModalBottomSheet</item>
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:navigationBarColor">#000000</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+    </style>
 </resources>

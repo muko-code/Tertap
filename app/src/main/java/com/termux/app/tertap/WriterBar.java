@@ -17,6 +17,9 @@ final class WriterBar extends PagerAdapter {
     private final WriterActivity owner;
     final ViewPager pager;
     EditText input;
+    View hintContainer;
+    private View inputContainer;
+    private String pendingPrefix;
     private Paragraph selected;
 
     WriterBar(WriterActivity owner) {
@@ -47,13 +50,29 @@ final class WriterBar extends PagerAdapter {
     @Override public int getCount() { return 2; }
     @Override public boolean isViewFromObject(View v, Object item) { return v == item; }
     @Override public void destroyItem(ViewGroup parent, int position, Object item) {
+        if (item == inputContainer) {
+            inputContainer = null;
+            input = null;
+            hintContainer = null;
+        }
         parent.removeView((View) item);
     }
 
     @Override public Object instantiateItem(ViewGroup parent, int position) {
         LayoutInflater inflater = owner.getLayoutInflater();
         if (position == 1) {
-            input = (EditText) inflater.inflate(R.layout.view_terminal_toolbar_text_input, parent, false);
+            inputContainer = inflater.inflate(R.layout.view_terminal_toolbar_text_input, parent, false);
+            input = inputContainer.findViewById(R.id.terminal_toolbar_text_input);
+            hintContainer = inputContainer.findViewById(R.id.command_hint_container);
+            input.addTextChangedListener(new android.text.TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+                @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+                @Override public void afterTextChanged(android.text.Editable s) {
+                    if (hintContainer != null) {
+                        hintContainer.setVisibility(s.length() == 0 ? View.VISIBLE : View.GONE);
+                    }
+                }
+            });
             input.setOnEditorActionListener((v, action, event) -> {
                 if (event != null && event.getAction() != KeyEvent.ACTION_DOWN) return true;
                 String cmd = input.getText().toString().trim();
@@ -62,8 +81,16 @@ final class WriterBar extends PagerAdapter {
                 if (!cmd.isEmpty()) owner.command(cmd);
                 return true;
             });
-            parent.addView(input);
-            return input;
+            if (pendingPrefix != null) {
+                String prefix = pendingPrefix;
+                pendingPrefix = null;
+                input.setText(prefix);
+                input.setSelection(prefix.length());
+            } else if (hintContainer != null) {
+                hintContainer.setVisibility(input.length() == 0 ? View.VISIBLE : View.GONE);
+            }
+            parent.addView(inputContainer);
+            return inputContainer;
         }
         ExtraKeysView grid = (ExtraKeysView) inflater.inflate(R.layout.view_terminal_toolbar_extra_keys, parent, false);
         grid.setRowCount(2);
@@ -104,6 +131,19 @@ final class WriterBar extends PagerAdapter {
     void commands() {
         pager.setCurrentItem(1, true);
         if (input != null) owner.keyboard(input);
+    }
+
+    void prefill(String prefix) {
+        String value = prefix == null ? "" : prefix;
+        if (input == null) {
+            pendingPrefix = value;
+            pager.setCurrentItem(1, false);
+        } else {
+            pager.setCurrentItem(1, false);
+            input.setText(value);
+            input.setSelection(value.length());
+            owner.keyboard(input);
+        }
     }
 
     TertapKeyAction at(int index) { return slots[index]; }
