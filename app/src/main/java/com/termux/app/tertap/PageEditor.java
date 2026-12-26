@@ -6,6 +6,7 @@ import android.text.Layout;
 import android.view.View;
 import android.widget.LinearLayout;
 import androidx.core.view.OneShotPreDrawListener;
+import com.tertap.core.typography.FontState;
 import java.util.*;
 import static com.termux.app.tertap.Book.*;
 
@@ -50,7 +51,7 @@ final class PageEditor implements TertapParagraphEditText.Host {
 
     private HyphenatedParagraphView passive(Paragraph p) {
         return new HyphenatedParagraphView(owner, p, owner.size, owner.hyphens,
-            book.status == Status.ACTIVE ? this::tap : null);
+            owner.fontState(), owner.fonts, book.status == Status.ACTIVE ? this::tap : null);
     }
 
     private void tap(HyphenatedParagraphView view, int offset) {
@@ -82,7 +83,8 @@ final class PageEditor implements TertapParagraphEditText.Host {
         book.position(book.lastPageIndex, row, offset);
         if (rows.getChildAt(row) != active) {
             int previous = rows.indexOfChild(active);
-            TertapParagraphEditText next = new TertapParagraphEditText(owner, lines().get(row), owner.size, this);
+            TertapParagraphEditText next = new TertapParagraphEditText(
+                owner, lines().get(row), owner.size, owner.fontState(), owner.fonts, this);
             rows.addView(next, row, new LinearLayout.LayoutParams(-1, -2));
             active = next;
             focus(row, book.lastCursorOffset);
@@ -155,7 +157,7 @@ final class PageEditor implements TertapParagraphEditText.Host {
             words += p.words;
             View child;
             if (i == inserted - 1) {
-                active = new TertapParagraphEditText(owner, p, owner.size, this);
+                active = new TertapParagraphEditText(owner, p, owner.size, owner.fontState(), owner.fonts, this);
                 child = active;
             } else child = passive(p);
             rows.addView(child, start + i, new LinearLayout.LayoutParams(-1, -2));
@@ -222,7 +224,7 @@ final class PageEditor implements TertapParagraphEditText.Host {
             lines().set(row, p);
             words += p.words - old.words;
             book.position(book.lastPageIndex, row, after);
-            if (p.type != old.type || p.type != Type.BODY) edit.style(p, owner.size);
+            if (p.type != old.type || p.type != Type.BODY) edit.style(p, owner.size, owner.fontState(), owner.fonts);
         }
         owner.dirty();
         reveal();
@@ -243,10 +245,11 @@ final class PageEditor implements TertapParagraphEditText.Host {
 
     void restyle() {
         if (book == null) return;
+        FontState fontState = owner.fontState();
         for (int i = 0; i < lines().size(); i++) {
             View child = rows.getChildAt(i);
-            if (child == active) active.style(lines().get(i), owner.size);
-            else ((HyphenatedParagraphView) child).style(lines().get(i), owner.size, owner.hyphens);
+            if (child == active) active.style(lines().get(i), owner.size, fontState, owner.fonts);
+            else ((HyphenatedParagraphView) child).style(lines().get(i), owner.size, owner.hyphens, fontState, owner.fonts);
         }
         reveal();
     }
@@ -258,7 +261,7 @@ final class PageEditor implements TertapParagraphEditText.Host {
         Paragraph next = align == null ? new Paragraph(p.text, p.align, !p.indent) :
             new Paragraph(p.text, align, p.indent);
         lines().set(row, next);
-        current().style(next, owner.size);
+        current().style(next, owner.size, owner.fontState(), owner.fonts);
         owner.dirty();
         reveal();
     }

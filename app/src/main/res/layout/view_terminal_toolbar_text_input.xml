@@ -1,106 +1,172 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#000000"
-    android:gravity="center_vertical"
-    android:orientation="horizontal"
-    android:paddingLeft="10dp"
-    android:paddingRight="10dp">
+    android:background="#000000">
 
-    <TextView
-        android:id="@+id/command_prompt_label"
-        android:layout_width="wrap_content"
+    <!-- 0.5dp hairline separating the command line from the writing area -->
+    <View
+        android:id="@+id/command_top_hairline"
+        android:layout_width="match_parent"
+        android:layout_height="0.5dp"
+        android:layout_gravity="top"
+        android:background="#1F1F1D" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:fontFamily="monospace"
-        android:maxLines="1"
-        android:text="Komut~$ "
-        android:textColor="#E5E5E5"
-        android:textSize="13sp"
-        android:textStyle="bold" />
+        android:layout_gravity="center_vertical"
+        android:orientation="vertical">
 
-    <FrameLayout
-        android:layout_width="0dp"
-        android:layout_height="match_parent"
-        android:layout_weight="1">
+        <!-- Live suggestion strip / feedback row (GONE when empty; never takes focus) -->
+        <FrameLayout
+            android:id="@+id/command_suggestion_area"
+            android:layout_width="match_parent"
+            android:layout_height="28dp"
+            android:visibility="gone">
+
+            <HorizontalScrollView
+                android:id="@+id/command_suggestion_scroll"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:focusable="false"
+                android:focusableInTouchMode="false"
+                android:overScrollMode="never"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:id="@+id/command_suggestion_row"
+                    android:layout_width="wrap_content"
+                    android:layout_height="match_parent"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp" />
+            </HorizontalScrollView>
+
+            <TextView
+                android:id="@+id/command_feedback"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:ellipsize="end"
+                android:focusable="false"
+                android:fontFamily="monospace"
+                android:gravity="center_vertical"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:singleLine="true"
+                android:textColor="#7C7972"
+                android:textSize="12sp"
+                android:visibility="gone" />
+        </FrameLayout>
 
         <LinearLayout
-            android:id="@+id/command_hint_container"
+            android:id="@+id/command_line"
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:clickable="false"
-            android:focusable="false"
+            android:layout_height="44dp"
             android:gravity="center_vertical"
-            android:orientation="horizontal">
+            android:orientation="horizontal"
+            android:paddingStart="10dp"
+            android:paddingEnd="2dp">
 
             <TextView
+                android:id="@+id/command_prompt_prefix"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
+                android:layout_height="match_parent"
+                android:contentDescription="Komut satırı"
                 android:fontFamily="monospace"
+                android:gravity="center_vertical"
+                android:includeFontPadding="false"
                 android:maxLines="1"
-                android:text="Rehber için "
-                android:textColor="#737373"
+                android:singleLine="true"
+                android:text="~$ "
+                android:textColor="#C49A6C"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <FrameLayout
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1">
+
+                <TextView
+                    android:id="@+id/command_hint_overlay"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:clickable="false"
+                    android:ellipsize="end"
+                    android:focusable="false"
+                    android:fontFamily="monospace"
+                    android:gravity="center_vertical"
+                    android:includeFontPadding="false"
+                    android:maxLines="1"
+                    android:singleLine="true"
+                    android:textColor="#55524C"
+                    android:textSize="12sp" />
+
+                <EditText
+                    android:id="@+id/terminal_toolbar_text_input"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="@android:color/transparent"
+                    android:fontFamily="monospace"
+                    android:gravity="center_vertical"
+                    android:hint=""
+                    android:imeOptions="actionSend|flagNoFullscreen"
+                    android:importantForAutofill="no"
+                    android:inputType="text"
+                    android:maxLines="1"
+                    android:paddingStart="0dp"
+                    android:paddingTop="0dp"
+                    android:paddingEnd="0dp"
+                    android:paddingBottom="0dp"
+                    android:singleLine="true"
+                    android:textColor="#E5E2DC"
+                    android:textColorHighlight="#3A3834"
+                    android:textColorHint="#55524C"
+                    android:textCursorDrawable="@null"
+                    android:textSize="14sp"
+                    tools:ignore="LabelFor" />
+            </FrameLayout>
+
+            <TextView
+                android:id="@+id/command_history_up"
+                android:layout_width="34dp"
+                android:layout_height="match_parent"
+                android:contentDescription="Önceki komut"
+                android:focusable="false"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:text="▲"
+                android:textColor="#7C7972"
                 android:textSize="12sp" />
 
             <TextView
-                android:id="@+id/command_hint_rehber_badge"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:background="@drawable/tui_key_badge"
+                android:id="@+id/command_history_down"
+                android:layout_width="34dp"
+                android:layout_height="match_parent"
+                android:contentDescription="Sonraki komut"
+                android:focusable="false"
                 android:fontFamily="monospace"
-                android:maxLines="1"
-                android:paddingLeft="5dp"
-                android:paddingTop="1dp"
-                android:paddingRight="5dp"
-                android:paddingBottom="1dp"
-                android:text="rehber"
-                android:textColor="#E5E5E5"
-                android:textSize="11sp" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:fontFamily="monospace"
-                android:maxLines="1"
-                android:text=" yaz "
-                android:textColor="#737373"
+                android:gravity="center"
+                android:text="▼"
+                android:textColor="#7C7972"
                 android:textSize="12sp" />
 
             <TextView
-                android:id="@+id/command_hint_enter_badge"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:background="@drawable/tui_key_badge"
+                android:id="@+id/command_run"
+                android:layout_width="38dp"
+                android:layout_height="match_parent"
+                android:contentDescription="Çalıştır"
+                android:focusable="false"
                 android:fontFamily="monospace"
-                android:maxLines="1"
-                android:paddingLeft="5dp"
-                android:paddingTop="1dp"
-                android:paddingRight="5dp"
-                android:paddingBottom="1dp"
-                android:text="enter ↵"
-                android:textColor="#E5E5E5"
-                android:textSize="11sp" />
+                android:gravity="center"
+                android:text="↵"
+                android:textColor="#E5E2DC"
+                android:textSize="16sp" />
         </LinearLayout>
-
-        <EditText
-            android:id="@+id/terminal_toolbar_text_input"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:background="@null"
-            android:fontFamily="monospace"
-            android:gravity="center_vertical"
-            android:imeOptions="actionSend|flagNoFullscreen"
-            android:importantForAutofill="no"
-            android:inputType="text"
-            android:maxLines="1"
-            android:paddingTop="0dp"
-            android:paddingBottom="0dp"
-            android:singleLine="true"
-            android:textColor="#E5E5E5"
-            android:textColorHighlight="#404040"
-            android:textCursorDrawable="@null"
-            android:textSize="13sp"
-            tools:ignore="LabelFor" />
-    </FrameLayout>
-</LinearLayout>
+    </LinearLayout>
+</FrameLayout>

@@ -1,4 +1,5 @@
 <resources>
+    <item name="tertap_editor_view" type="id" />
     <style name="TerminalDialog" parent="@android:style/Theme.Material.Dialog.Alert">
         <item name="android:windowBackground">@drawable/terminal_dialog</item>
         <item name="android:colorBackground">#0D0D0D</item>
@@ -13,22 +14,14 @@
         <item name="android:fontFamily">monospace</item>
         <item name="android:textStyle">bold</item>
     </style>
-
-    <style name="TertapSharpCornerOverlay" parent="">
-        <item name="cornerFamily">rounded</item>
-        <item name="cornerSize">0dp</item>
-    </style>
-
-    <style name="TertapModalBottomSheet" parent="Widget.MaterialComponents.BottomSheet.Modal">
-        <item name="shapeAppearanceOverlay">@style/TertapSharpCornerOverlay</item>
-        <item name="backgroundTint">#000000</item>
-        <item name="android:elevation">0dp</item>
-    </style>
-
-    <style name="TertapBottomSheetTheme" parent="Theme.MaterialComponents.BottomSheetDialog">
-        <item name="bottomSheetStyle">@style/TertapModalBottomSheet</item>
+    <style name="TertapGuideSheet" parent="@android:style/Theme.Material.Dialog">
+        <item name="android:windowNoTitle">true</item>
         <item name="android:windowIsFloating">false</item>
-        <item name="android:navigationBarColor">#000000</item>
-        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowElevation">0dp</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:backgroundDimAmount">0.72</item>
+        <item name="android:colorBackground">#080808</item>
+        <item name="android:fontFamily">monospace</item>
     </style>
 </resources>

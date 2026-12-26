@@ -5,6 +5,7 @@ import android.graphics.*;
 import android.view.*;
 import android.widget.*;
 import java.util.*;
+import com.tertap.core.storage.TertapFile;
 import com.termux.R;
 import static com.termux.app.tertap.Book.*;
 
@@ -19,7 +20,9 @@ final class Library {
         this.owner = owner;
         this.store = store;
         List<String> errors = new ArrayList<>();
-        books = store.load(errors);
+        List<String> recovered = new ArrayList<>();
+        books = store.load(errors, recovered);
+        if (!recovered.isEmpty()) owner.note(recovered.size() + " kitap yedekten (.bak) kurtarıldı.");
         if (!errors.isEmpty()) owner.note(errors.size() + " kitap okunamadı. Dosyalar korundu.");
         drawer = owner.findViewById(R.id.terminal_sessions_list);
         desk = new LinearLayout(owner);
@@ -31,6 +34,10 @@ final class Library {
         create.setTextColor(Color.WHITE);
         create.setOnClickListener(v -> metadata(null, false));
         desk.addView(create, -1, -2);
+        TextView importBtn = label("+ İÇE AKTAR (.tertap)", 14);
+        importBtn.setTextColor(0xffcccccc);
+        importBtn.setOnClickListener(v -> owner.requestImportDocument());
+        desk.addView(importBtn, -1, -2);
         recent = new ListView(owner);
         desk.addView(recent, -1, -1);
         owner.findViewById(R.id.new_session_button).setOnClickListener(v -> metadata(null, false));
@@ -42,31 +49,63 @@ final class Library {
         return null;
     }
 
-    Book findByQuery(String query) {
-        String q = CommandRegistry.normalize(query == null ? "" : query.trim());
-        if (q.isEmpty()) return null;
-        try {
-            int index = Integer.parseInt(q);
-            if (index >= 1 && index <= books.size()) return books.get(index - 1);
-        } catch (NumberFormatException ignored) {}
-        for (Book b : books) {
-            if (CommandRegistry.normalize(b.title).equals(q)) return b;
-        }
-        for (Book b : books) {
-            if (CommandRegistry.normalize(b.title).contains(q)) return b;
-        }
-        return null;
+    List<Book> all() {
+        refresh();
+        return Collections.unmodifiableList(books);
     }
 
-    void addBook(Book book) {
-        if (book == null) return;
-        books.add(book);
+    /** Finds a saved book by title using tr-TR case-insensitive + diacritic-tolerant matching. */
+    Book findByTitle(String rawQuery) {
+        if (rawQuery == null) return null;
+        String qTr = com.tertap.core.text.TurkishTextRules.lower(com.tertap.core.text.TurkishTextRules.nfc(rawQuery.trim()));
+        if (qTr.isEmpty()) return null;
+        String qFold = WriterActivity.normalize(rawQuery.trim());
+        Book prefixMatch = null;
+        Book containsMatch = null;
+        for (Book b : books) {
+            String tTr = com.tertap.core.text.TurkishTextRules.lower(com.tertap.core.text.TurkishTextRules.nfc(b.title));
+            String tFold = WriterActivity.normalize(b.title);
+            if (tTr.equals(qTr) || tFold.equals(qFold)) return b;
+            if (prefixMatch == null && (tTr.startsWith(qTr) || tFold.startsWith(qFold))) prefixMatch = b;
+            if (containsMatch == null && (tTr.contains(qTr) || tFold.contains(qFold))) containsMatch = b;
+        }
+        return prefixMatch != null ? prefixMatch : containsMatch;
+    }
+
+    /** Creates and persists a new real `.tertap` book with default author and JUSTIFY alignment. */
+    Book createBook(String rawTitle) {
+        String name = com.tertap.core.text.TurkishTextRules.nfc(rawTitle.trim());
+        if (name.isEmpty()) return null;
+        if (!owner.saves.flush()) return null;
+        Book created = new Book(name);
+        created.author = owner.prefs.getString("defaultAuthor", "");
+        if (!owner.saves.save(created)) return null;
+        books.add(created);
         refresh();
+        return created;
+    }
+
+    Book addOrReplaceImported(TertapFile file) {
+        Book existing = find(file.getDocumentId());
+        if (existing != null) return existing;
+        Book imported = store.trackImported(file);
+        books.add(imported);
+        refresh();
+        return imported;
     }
 
     Book latestCompleted() {
         for (Book b : books) if (b.status == Status.COMPLETED) return b;
         return null;
+    }
+
+    /** Removes [target] from disk and from the list (no dialog; caller handles the open-book case). */
+    boolean deleteBook(Book target) {
+        if (target == null || !store.delete(target)) return false;
+        books.remove(target);
+        expanded.remove(target.id);
+        refresh();
+        return true;
     }
 
     TextView label(String text, int size) {
@@ -180,7 +219,8 @@ final class Library {
             Book book = data.get(i).book;
             if (book == null) return false;
             boolean done = book.status == Status.COMPLETED;
-            String[] options = {"Künye düzenle (Ad/Yazar)", done ? "Devam et" : "Bitir", "Sil"};
+            String[] options = {"Künye düzenle (Ad/Yazar)", done ? "Devam et" : "Bitir",
+                "Paylaş (.tertap)", "Dışa aktar (.tertap)", "Sil"};
             owner.dialog(book.title).setAdapter(new ArrayAdapter<String>(owner, android.R.layout.simple_list_item_1, options) {
                 @Override public View getView(int index, View old, ViewGroup parent) {
                     return label(options[index], 14);
@@ -190,6 +230,10 @@ final class Library {
                 else if (choice == 1) {
                     if (done) owner.resume(book);
                     else metadata(book, true);
+                } else if (choice == 2) {
+                    owner.shareTertap(book);
+                } else if (choice == 3) {
+                    owner.requestExportDocument(book);
                 } else owner.confirm(book.title + " silinsin mi?", () -> {
                     if (!owner.saves.flush()) return;
                     if (!store.delete(book)) { owner.note("Silinemedi"); return; }
@@ -197,7 +241,6 @@ final class Library {
                     expanded.remove(book.id);
                     if (owner.book == book) owner.desk();
                     refresh();
-                    owner.note("Kitap silindi");
                 });
             }).show();
             return true;
@@ -249,7 +292,6 @@ final class Library {
                 owner.open(target, -1, 0, true);
             } else if (finish && owner.book == target) owner.desk();
             refresh();
-            owner.note(finish ? "Kitap tamamlandı ✓" : "Künye kaydedildi");
         });
         author.setOnEditorActionListener((v, action, event) -> {
             if (event == null || event.getAction() == KeyEvent.ACTION_DOWN)

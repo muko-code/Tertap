@@ -8,7 +8,9 @@ import android.text.style.*;
 import android.view.*;
 import android.view.inputmethod.*;
 import android.widget.EditText;
-import java.util.Locale;
+import com.tertap.core.text.TurkishTextRules;
+import com.tertap.core.typography.FontState;
+import com.tertap.core.typography.TertapTypography;
 import static com.termux.app.tertap.Book.*;
 
 public final class TertapParagraphEditText extends EditText {
@@ -24,7 +26,8 @@ public final class TertapParagraphEditText extends EditText {
     private final LeadingMarginSpan.Standard margin;
     private final Divider divider = new Divider();
 
-    TertapParagraphEditText(Context context, Paragraph p, float size, Host listener) {
+    TertapParagraphEditText(Context context, Paragraph p, float size,
+                            FontState fontState, TertapFontManager fonts, Host listener) {
         super(context);
         setSaveEnabled(false);
         setBackground(null);
@@ -40,21 +43,23 @@ public final class TertapParagraphEditText extends EditText {
         setSingleLine(false);
         setHorizontallyScrolling(false);
         setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_ENTER_ACTION);
-        setTextLocale(new Locale("tr", "TR"));
-        // Plain text only, including rich clipboard content.
+        setTextLocale(TurkishTextRules.TR_LOCALE);
+        // Plain text only, including rich clipboard content, with Unicode NFC gate.
         setFilters(new InputFilter[]{(source, start, end, dest, dstart, dend) -> {
-            // Avoid even allocating a string in the normal composing path.
+            // Avoid even allocating a string in the normal NFC composing path.
             int i = start;
             while (i < end && "\r\u2028\u2029\u00ad\u200b".indexOf(source.charAt(i)) < 0) i++;
-            if (i == end) return null;
-            String raw = source.subSequence(start, end).toString();
-            String clean = raw.replace("\r\n", "\n").replace('\r','\n')
-                .replace('\u2028','\n').replace('\u2029','\n').replace("\u00ad","").replace("\u200b","");
+            CharSequence slice = source.subSequence(start, end);
+            boolean needsNfc = !TurkishTextRules.isNfc(slice);
+            if (i == end && !needsNfc) return null;
+            String raw = slice.toString();
+            String clean = TurkishTextRules.nfc(raw.replace("\r\n", "\n").replace('\r','\n')
+                .replace('\u2028','\n').replace('\u2029','\n').replace("\u00ad","").replace("\u200b",""));
             if (!raw.equals(clean)) return clean;
             return null;
         }});
         getText().append(p.text);
-        style(p, size);
+        style(p, size, fontState, fonts);
         host = listener;
         setOnFocusChangeListener((v, focused) -> { if (focused) listener.cursor(this); });
         addTextChangedListener(new TextWatcher() {
@@ -73,11 +78,12 @@ public final class TertapParagraphEditText extends EditText {
         });
     }
 
-    void style(Paragraph p, float size) {
+    void style(Paragraph p, float size, FontState fontState, TertapFontManager fonts) {
         boolean h1 = p.type == Type.H1, h2 = p.type == Type.H2;
+        float sp = HyphenatedParagraphView.scaledSp(p.type, size);
         setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, HyphenatedParagraphView.pixels(getContext(), p.type, size));
-        setTypeface(HyphenatedParagraphView.face(p.type));
-        setTextColor(h1 || h2 ? Color.WHITE : 0xffe0e0e0);
+        fonts.applyToTextView(this, fontState, HyphenatedParagraphView.runStyle(p.type), sp);
+        setTextColor(TertapTypography.textColor(fontState.getMode(), h1 || h2));
         Align align = p.type == Type.DIVIDER ? Align.C : p.align;
         setGravity(Gravity.TOP | (align == Align.C ? Gravity.CENTER_HORIZONTAL :
             align == Align.R ? Gravity.RIGHT : Gravity.LEFT));
