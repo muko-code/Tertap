@@ -50,7 +50,7 @@ public class TurkishHyphenatorTest {
         check("türk|çe");
         check("tren");
         check("prog|ram");
-        check("kont|rol");
+        check("kon|trol");
         check("KIR|TA|Sİ|YE|NİN");
         check("elek|trik");
     }

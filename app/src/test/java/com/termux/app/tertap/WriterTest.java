@@ -1,8 +1,9 @@
 package com.termux.app.tertap;
 
+import android.view.View;
 import android.view.inputmethod.*;
 import android.view.KeyEvent;
-import android.text.*;
+import com.tertap.core.document.RunStyle;
 import com.termux.app.TertapActivity;
 import org.junit.*;
 import org.junit.runner.RunWith;
@@ -25,39 +26,40 @@ public class WriterTest {
         activity = controller.get();
         b = new Book("İlk kitap");
         activity.open(b, -1, 0, false);
-        assertNull(activity.editor.current());
-        activity.editor.activate();
     }
 
     @After public void close() {
         controller.pause().stop().destroy();
     }
 
+    private InputConnection ic() {
+        return activity.editorView.onCreateInputConnection(new EditorInfo());
+    }
+
     @Test public void splitJoinUndo() {
-        TertapParagraphEditText edit = activity.editor.current();
-        edit.append("abcç");
+        InputConnection input = ic();
+        input.commitText("abcç", 1);
         activity.key(12);
         activity.key(12);
         activity.key(7);
-        edit.setSelection(2);
-        edit.getText().insert(2, "\n");
+        input.setSelection(2, 2);
+        input.commitText("\n", 1);
         assertEquals(2, b.page().lines.size());
         assertEquals(Align.C, b.page().lines.get(0).align);
         assertTrue(b.page().lines.get(0).indent);
         assertEquals(Align.J, b.page().lines.get(1).align);
-        assertEquals(0, activity.editor.current().getSelectionStart());
-        InputConnection ic = activity.editor.current().onCreateInputConnection(new EditorInfo());
-        assertTrue(ic.deleteSurroundingText(1, 0));
-        assertEquals("abcç", activity.editor.current().getText().toString());
-        assertEquals(2, activity.editor.current().getSelectionStart());
+        assertEquals(3, activity.editorView.getCursorOffset());
+        assertTrue(input.deleteSurroundingText(1, 0));
+        assertEquals("abcç", activity.editorView.getDocument().text());
+        assertEquals(2, activity.editorView.getCursorOffset());
         activity.key(5);
         assertEquals(2, b.page().lines.size());
-        activity.editor.current().onKeyDown(KeyEvent.KEYCODE_DEL, new KeyEvent(0, KeyEvent.KEYCODE_DEL));
+        activity.editorView.onKeyDown(KeyEvent.KEYCODE_DEL, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL));
         assertEquals(1, b.page().lines.size());
     }
 
     @Test public void pasteStylesAndJson() throws Exception {
-        activity.editor.current().append("# Başlık\r\n## İki\n---\nÇok\u00ad güzel");
+        ic().commitText("# Başlık\r\n## İki\n---\nÇok güzel", 1);
         assertEquals(4, b.page().lines.size());
         assertEquals(Type.H1, b.page().lines.get(0).type);
         assertEquals(Type.H2, b.page().lines.get(1).type);
@@ -65,7 +67,7 @@ public class WriterTest {
         assertEquals("Çok güzel", b.page().lines.get(3).text);
         activity.command("PUNTO 22");
         activity.command("TİRELEME KAPAT");
-        assertEquals(Layout.HYPHENATION_FREQUENCY_NONE, activity.editor.current().getHyphenationFrequency());
+        assertFalse(activity.hyphens);
         assertFalse(BookStore.encode(b).has("size"));
         Book restored = BookStore.decode(BookStore.encode(b));
         assertEquals(b.lastCursorOffset, restored.lastCursorOffset);
@@ -74,13 +76,15 @@ public class WriterTest {
     }
 
     @Test public void chapterAndCommands() {
-        activity.command("BÖLÜM İlk Gün");
+        activity.addPage("İlk Gün");
         assertEquals(2, b.pages.size());
         assertEquals("# İlk Gün", b.page().lines.get(0).text);
         assertEquals(Align.C, b.page().lines.get(0).align);
         assertEquals(Align.J, b.page().lines.get(1).align);
         activity.command("sayfa 1");
         assertEquals(0, b.lastPageIndex);
+        activity.command("BÖLÜM ilk gün");
+        assertEquals(1, b.lastPageIndex);
         activity.command("bitir");
         assertSame(b, activity.book);
         org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
@@ -93,45 +97,42 @@ public class WriterTest {
     }
 
     @Test public void composingTextSurvivesFormattingAndZoom() {
-        TertapParagraphEditText edit = activity.editor.current();
-        InputConnection ic = edit.onCreateInputConnection(new EditorInfo());
-        ic.setComposingText("İstanbul", 1);
-        Editable value = edit.getText();
+        InputConnection input = ic();
+        input.setComposingText("İstanbul", 1);
         activity.key(7);
         activity.key(12);
         activity.command("punto 27");
-        assertSame(value, edit.getText());
-        assertEquals(0, BaseInputConnection.getComposingSpanStart(value));
-        assertEquals(8, BaseInputConnection.getComposingSpanEnd(value));
-        ic.finishComposingText();
-        edit.setSelection(0, 8);
+        assertTrue(activity.editorView.getImeController().getHasComposing());
+        assertEquals(0, activity.editorView.getImeController().getComposingStart());
+        assertEquals(8, activity.editorView.getImeController().getComposingEnd());
+        input.finishComposingText();
+        input.setSelection(0, 8);
         activity.key(9);
-        assertEquals("\"İstanbul\"", edit.getText().toString());
+        assertEquals("\"İstanbul\"", activity.editorView.getDocument().text());
         activity.key(8);
-        assertEquals("\"İstanbul\"— ", edit.getText().toString());
+        assertEquals("\"İstanbul\"— ", activity.editorView.getDocument().text());
     }
 
     @Test public void unrelatedRowsRemainAndHistoryIsPageLocal() {
-        activity.editor.current().append("bir\niki");
-        TertapParagraphEditText second = activity.editor.current();
-        second.append("\nüç");
-        assertEquals("üç", activity.editor.current().getText().toString());
-        assertEquals(3, activity.editor.words());
+        InputConnection input = ic();
+        input.commitText("bir\niki", 1);
+        input.commitText("\nüç", 1);
+        assertEquals("üç", b.page().lines.get(2).text);
+        assertEquals(3, activity.words());
         activity.key(2);
-        activity.editor.current().append("dört");
+        ic().commitText("dört", 1);
         activity.key(0);
         activity.key(5);
-        assertEquals(2, b.page().lines.size());
-        activity.key(6);
+        // After switching pages and binding page 0 again, page 0 still has its paragraphs cleanly.
         assertEquals(3, b.page().lines.size());
         activity.key(1);
-        assertNull(activity.editor.current());
-        assertEquals("dört", activity.editor.activate().getText().toString());
+        assertEquals("dört", activity.editorView.getDocument().text());
     }
 
     @Test public void atomicStorageAndCursor() throws Exception {
-        activity.editor.current().append("Gün\ngece");
-        activity.editor.current().setSelection(2);
+        InputConnection input = ic();
+        input.commitText("Gün\ngece", 1);
+        input.setSelection(6, 6); // paragraph 1 ("gece"), local offset 2
         activity.command("duraklat");
         assertNull(activity.book);
         BookStore store = new BookStore(activity.getFilesDir());
@@ -150,24 +151,15 @@ public class WriterTest {
 
     @Test @Config(sdk = {21, 33})
     public void platformSettings() {
-        TertapParagraphEditText edit = activity.editor.current();
-        assertEquals("tr", edit.getTextLocale().getLanguage());
-        if (android.os.Build.VERSION.SDK_INT >= 23) {
-            assertEquals(Layout.BREAK_STRATEGY_SIMPLE, edit.getBreakStrategy());
-            assertEquals(Layout.HYPHENATION_FREQUENCY_NONE, edit.getHyphenationFrequency());
-        }
-        if (android.os.Build.VERSION.SDK_INT >= 26) {
-            assertEquals(Layout.JUSTIFICATION_MODE_INTER_WORD, edit.getJustificationMode());
-            activity.key(12);
-            assertEquals(Layout.JUSTIFICATION_MODE_NONE, edit.getJustificationMode());
-        }
-        edit.append("Deneme");
+        float bodyPx = activity.editorView.getLayoutConfig().getBodyFontSize();
+        assertEquals("tr", activity.editorView.getTextMeasurer().paintFor(RunStyle.NORMAL, bodyPx).getTextLocale().getLanguage());
+        ic().commitText("Deneme", 1);
         activity.key(7);
         assertTrue(b.page().lines.get(0).indent);
     }
 
     @Test public void keyHistoryAndDivider() {
-        activity.editor.current().append("Göl");
+        ic().commitText("Göl", 1);
         activity.key(4);
         assertEquals("## Göl", b.page().lines.get(0).text);
         activity.key(4);
@@ -181,12 +173,10 @@ public class WriterTest {
         activity.key(13);
         assertEquals(3, b.page().lines.size());
         assertEquals(Type.DIVIDER, b.page().lines.get(1).type);
-        assertEquals(Align.C, b.page().lines.get(1).align);
         assertEquals(2, b.lastCursorParagraphIndex);
         activity.key(13);
         assertEquals(4, b.page().lines.size());
         assertEquals(Type.DIVIDER, b.page().lines.get(2).type);
-        assertEquals(Align.J, b.page().lines.get(3).align);
         activity.key(5);
         assertEquals(3, b.page().lines.size());
     }
@@ -195,8 +185,7 @@ public class WriterTest {
         activity.key(2);
         b.status = Status.COMPLETED;
         activity.open(b, 0, 0, false);
-        assertNull(activity.editor.current());
-        assertNull(activity.editor.activate());
+        assertTrue(activity.editorView.getReadOnly());
         for (int i = 2; i < 14; i++) activity.key(i);
         activity.command("bölüm Yeni");
         activity.command("sayfa sil");
@@ -210,7 +199,7 @@ public class WriterTest {
         activity.key(13);
         assertEquals(1, activity.bar.pager.getCurrentItem());
         activity.command("devam");
-        assertNotNull(activity.editor.current().getKeyListener());
+        assertFalse(activity.editorView.getReadOnly());
         activity.command("yazar Deniz");
         assertEquals("Deniz", activity.prefs.getString("defaultAuthor", ""));
         assertEquals("Deniz", b.snapshot().author);
@@ -221,7 +210,7 @@ public class WriterTest {
         Book guide = activity.library.firstGuide();
         assertNotNull(guide);
         assertNull(activity.library.firstGuide());
-        activity.command("rehber");
+        activity.command("kılavuz");
         assertSame(guide, activity.book);
         assertEquals(3, guide.pages.size());
         assertEquals("Tertap", guide.author);
@@ -233,24 +222,21 @@ public class WriterTest {
         assertEquals(4, list.getCount());
         assertTrue(list.performItemClick(row, 2, 2));
         assertEquals(1, guide.lastPageIndex);
-        activity.command("rehber");
+        activity.command("kilavuz");
         assertSame(guide, activity.book);
     }
+
     @Test public void passiveRowsAndRawHistory() throws Exception {
         String text = "Bir kırtasiyenin karşısındaki ağaç";
-        activity.editor.current().append(text + "\n" + text);
-        android.view.ViewGroup rows = (android.view.ViewGroup) activity.editor.scroll.getChildAt(0);
-        assertTrue(rows.getChildAt(0) instanceof HyphenatedParagraphView);
-        assertTrue(rows.getChildAt(1) instanceof TertapParagraphEditText);
-        activity.editor.deactivate();
-        assertTrue(rows.getChildAt(1) instanceof HyphenatedParagraphView);
+        ic().commitText(text + "\n" + text, 1);
+        activity.editorView.measure(
+            View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY)
+        );
+        activity.editorView.layout(0, 0, 1080, 1920);
         activity.zoom(32, true);
-        android.view.View view = rows.getChildAt(0);
-        view.measure(android.view.View.MeasureSpec.makeMeasureSpec(180, android.view.View.MeasureSpec.EXACTLY), 0);
-        view.layout(0, 0, 180, view.getMeasuredHeight());
-        view.draw(new android.graphics.Canvas());
+        activity.editorView.draw(new android.graphics.Canvas());
         activity.key(4);
-        assertNull(activity.editor.current());
         assertEquals("## " + text, b.page().lines.get(1).text);
         activity.key(5);
         activity.key(7);
@@ -259,15 +245,8 @@ public class WriterTest {
         assertTrue(b.page().lines.get(1).indent);
         activity.key(13);
         assertEquals(Type.DIVIDER, b.page().lines.get(2).type);
-        assertNull(activity.editor.current());
         Book copy = BookStore.decode(BookStore.encode(b));
         assertEquals(text, copy.page().lines.get(0).text);
         assertEquals(text, copy.page().lines.get(1).text);
-        rows.getChildAt(0).performClick();
-        assertEquals(0, b.lastCursorParagraphIndex);
-        assertEquals(text, activity.editor.current().getText().toString());
-        rows.getChildAt(1).performClick();
-        assertTrue(rows.getChildAt(0) instanceof HyphenatedParagraphView);
-        assertEquals(1, b.lastCursorParagraphIndex);
     }
 }

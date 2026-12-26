@@ -1,5 +1,6 @@
 plugins {
     id "com.android.application"
+    id "org.jetbrains.kotlin.android"
 }
 
 android {
@@ -22,6 +23,7 @@ android {
         implementation "io.noties.markwon:recycler:$markwonVersion"
         implementation 'com.google.guava:listenablefuture:9999.0-empty-to-avoid-conflict-with-guava'
 
+        implementation project(":tertap-core")
         implementation project(":terminal-view")
         implementation project(":termux-shared")
     }
@@ -70,8 +72,18 @@ android {
         jniLibs.excludes += ["**/*.so"]
     }
 
+    androidResources {
+        noCompress += ["ttf"]
+    }
+
     buildFeatures {
         buildConfig true
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_1_8
     }
 }
 
@@ -80,6 +92,10 @@ dependencies {
     testImplementation "org.json:json:20240303"
     testImplementation "org.robolectric:robolectric:4.10"
     coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:1.1.5"
+}
+
+tasks.matching { it.name == "testDebugUnitTest" }.configureEach {
+    dependsOn(":tertap-core:test")
 }
 
 task versionName {

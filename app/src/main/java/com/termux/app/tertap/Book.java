@@ -68,13 +68,13 @@ final class Book {
         Paragraph(String text) { this(text, Align.J, false); }
 
         Paragraph(String text, Align align, boolean indent) {
-            this.text = text;
-            type = text.startsWith("## ") ? Type.H2 : text.startsWith("# ") ? Type.H1 :
-                text.equals("---") ? Type.DIVIDER : Type.BODY;
+            this.text = com.tertap.core.text.TurkishTextRules.nfc(text);
+            type = this.text.startsWith("## ") ? Type.H2 : this.text.startsWith("# ") ? Type.H1 :
+                this.text.equals("---") ? Type.DIVIDER : Type.BODY;
             this.align = align;
             this.indent = indent;
             int count = 0;
-            java.util.regex.Matcher matcher = WORD.matcher(text);
+            java.util.regex.Matcher matcher = WORD.matcher(this.text);
             while (matcher.find()) count++;
             words = count;
         }

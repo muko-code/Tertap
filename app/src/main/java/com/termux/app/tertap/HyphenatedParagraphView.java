@@ -6,6 +6,10 @@ import android.text.TextPaint;
 import android.util.TypedValue;
 import android.view.MotionEvent;
 import android.view.View;
+import com.tertap.core.document.RunStyle;
+import com.tertap.core.text.TurkishTextRules;
+import com.tertap.core.typography.FontState;
+import com.tertap.core.typography.TertapTypography;
 import com.termux.app.tertap.text.TurkishHyphenator;
 import com.termux.app.tertap.text.TurkishLineBreaker;
 import com.termux.app.tertap.text.TurkishLineBreaker.Line;
@@ -41,14 +45,15 @@ final class HyphenatedParagraphView extends View {
     private boolean enabled;
     private float tapX, tapY;
 
-    HyphenatedParagraphView(Context context, Paragraph p, float size, boolean enabled, Tap tap) {
+    HyphenatedParagraphView(Context context, Paragraph p, float size, boolean enabled,
+                            FontState fontState, TertapFontManager fonts, Tap tap) {
         super(context);
         margin = margin(context);
         setPadding(0, margin / 8, 0, margin / 8);
         paint.density = getResources().getDisplayMetrics().density;
-        paint.setTextLocale(new Locale("tr", "TR"));
+        paint.setTextLocale(TurkishTextRules.TR_LOCALE);
         breaker = new TurkishLineBreaker(patterns(context), paint::measureText);
-        style(p, size, enabled);
+        style(p, size, enabled, fontState, fonts);
         if (tap != null) setOnClickListener(v -> tap.edit(this, hit(tapX, tapY)));
     }
 
@@ -56,27 +61,31 @@ final class HyphenatedParagraphView extends View {
         return Math.round(context.getResources().getDisplayMetrics().density * 24);
     }
 
-    static float pixels(Context context, Type type, float size) {
+    static float scaledSp(Type type, float size) {
         float scale = type == Type.H1 ? 1.6f : type == Type.H2 ? 1.25f : 1;
-        return TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, size * scale,
+        return size * scale;
+    }
+
+    static float pixels(Context context, Type type, float size) {
+        return TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, scaledSp(type, size),
             context.getResources().getDisplayMetrics());
     }
 
-    static Typeface face(Type type) {
-        return Typeface.create(Typeface.MONOSPACE, type == Type.H1 || type == Type.H2 ?
-            Typeface.BOLD : Typeface.NORMAL);
+    static RunStyle runStyle(Type type) {
+        return type == Type.H1 || type == Type.H2 ? RunStyle.BOLD : RunStyle.NORMAL;
     }
 
-    void style(Paragraph p, float size, boolean hyphens) {
+    void style(Paragraph p, float size, boolean hyphens, FontState fontState, TertapFontManager fonts) {
         enabled = hyphens;
         display = p.type == Type.DIVIDER ? "* * *" : p.text;
         setContentDescription(p.text);
         alignment = p.type == Type.DIVIDER ? 'C' : p.align.name().charAt(0);
         indent = p.indent ? margin : 0;
         prefix = p.type == Type.H1 ? 2 : p.type == Type.H2 ? 3 : 0;
-        color = prefix == 0 ? 0xffe0e0e0 : Color.WHITE;
+        color = TertapTypography.textColor(fontState.getMode(), prefix != 0);
+        float sp = scaledSp(p.type, size);
         paint.setTextSize(pixels(getContext(), p.type, size));
-        paint.setTypeface(face(p.type));
+        fonts.applyToPaint(paint, fontState, runStyle(p.type), sp);
         Paint.FontMetricsInt metrics = paint.getFontMetricsInt();
         lineHeight = Math.max(1, metrics.descent - metrics.ascent);
         baseline = -metrics.ascent;

@@ -1,14 +1,32 @@
 package com.termux.app.tertap;
 
+import com.tertap.core.document.StyledParagraph;
+import com.tertap.core.document.TertapDocument;
+import com.tertap.core.storage.DocumentSession;
+import com.tertap.core.storage.LoadResult;
+import com.tertap.core.storage.TertapFile;
+import com.tertap.core.storage.TertapSessionStore;
+import com.tertap.core.storage.TertapStorage;
+import com.tertap.core.typography.FontMode;
 import org.json.*;
 import java.io.*;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.nio.charset.StandardCharsets;
 import static com.termux.app.tertap.Book.*;
 
 final class BookStore {
-    private final File root;
-    BookStore(File files) { root = new File(files, "books"); }
+    private final File legacyRoot;
+    private final TertapStorage storage;
+    private final Map<String, TertapFile> preservedFiles = new ConcurrentHashMap<>();
+
+    BookStore(File files) {
+        legacyRoot = new File(files, "books");
+        storage = new TertapStorage(files);
+    }
+
+    TertapStorage storage() { return storage; }
+    TertapSessionStore sessions() { return storage.getSessionStore(); }
 
     static JSONObject encode(Book b) throws JSONException {
         JSONArray pages = new JSONArray();
@@ -51,10 +69,15 @@ final class BookStore {
         return b;
     }
 
-    List<Book> load(List<String> errors) {
-        List<Book> books = new ArrayList<>();
-        File[] dirs = root.listFiles();
-        if (dirs == null) return books;
+    /**
+     * One-time safe migration from legacy `books/{id}/book.json` files to
+     * Layer 2 `documents/{documentId}.tertap` + separate session state.
+     * Legacy files are renamed to `book.json.migrated` only after atomic `.tertap` save succeeds.
+     */
+    int migrateLegacyBooksIfNeeded() {
+        File[] dirs = legacyRoot.listFiles();
+        if (dirs == null) return 0;
+        int migrated = 0;
         for (File dir : dirs) {
             File file = new File(dir, "book.json");
             if (!file.isFile()) continue;
@@ -63,34 +86,114 @@ final class BookStore {
                 char[] buffer = new char[8192];
                 int n;
                 while ((n = in.read(buffer)) != -1) source.append(buffer, 0, n);
-                Book book = decode(new JSONObject(source.toString()));
-                if (!book.id.equals(dir.getName())) throw new IOException("id");
-                books.add(book);
+                Book legacy = decode(new JSONObject(source.toString()));
+                if (!legacy.id.equals(dir.getName())) continue;
+                if (!storage.exists(legacy.id)) {
+                    write(legacy, FontMode.DEFAULT, 0f);
+                }
+                file.renameTo(new File(dir, "book.json.migrated"));
+                migrated++;
             } catch (Exception ex) {
-                errors.add(dir.getName());
+                android.util.Log.w("Tertap", "Legacy book migration skipped: " + dir.getName(), ex);
+            }
+        }
+        return migrated;
+    }
+
+    List<Book> load(List<String> errors) {
+        return load(errors, null);
+    }
+
+    List<Book> load(List<String> errors, List<String> recoveredFromBackup) {
+        migrateLegacyBooksIfNeeded();
+        List<Book> books = new ArrayList<>();
+        for (LoadResult result : storage.loadAll()) {
+            if (result instanceof LoadResult.Loaded) {
+                TertapFile file = ((LoadResult.Loaded) result).getFile();
+                preservedFiles.put(file.getDocumentId(), file);
+                books.add(TertapAndroidBridge.tertapFileToBook(file, sessions().sessionFor(file.getDocumentId())));
+            } else if (result instanceof LoadResult.LoadedFromBackup) {
+                TertapFile file = ((LoadResult.LoadedFromBackup) result).getFile();
+                preservedFiles.put(file.getDocumentId(), file);
+                if (recoveredFromBackup != null) recoveredFromBackup.add(file.getTitle());
+                books.add(TertapAndroidBridge.tertapFileToBook(file, sessions().sessionFor(file.getDocumentId())));
+            } else if (result instanceof LoadResult.Failed) {
+                errors.add(((LoadResult.Failed) result).getDocumentId());
             }
         }
         return books;
     }
 
-    void write(Book b) throws Exception {
-        File dir = new File(root, b.id);
-        if (!dir.mkdirs() && !dir.isDirectory()) throw new IOException("books");
-        File temp = new File(dir, "book.tmp");
-        try (FileOutputStream out = new FileOutputStream(temp)) {
-            out.write(encode(b).toString().getBytes(StandardCharsets.UTF_8));
-            out.getFD().sync();
+    /**
+     * Builds a live Layer 1 [TertapDocument] for [book]'s [pageIndex], preserving any
+     * intra-word styled runs (`ITALIC`/`BOLD`/`BOLD_ITALIC`) loaded from `.tertap`.
+     */
+    TertapDocument documentForPage(Book book, int pageIndex) {
+        int startGlobal = 0;
+        for (int i = 0; i < pageIndex; i++) startGlobal += book.pages.get(i).lines.size();
+        Page page = book.pages.get(pageIndex);
+        TertapFile preserved = preservedFiles.get(book.id);
+        List<StyledParagraph> list = new ArrayList<>(page.lines.size());
+        for (int j = 0; j < page.lines.size(); j++) {
+            Paragraph p = page.lines.get(j);
+            int gIdx = startGlobal + j;
+            StyledParagraph sp = null;
+            if (preserved != null && gIdx < preserved.getDocument().getParagraphCount()) {
+                StyledParagraph candidate = preserved.getDocument().paragraph(gIdx);
+                if (candidate.getText().equals(p.text)) sp = candidate;
+            }
+            list.add(sp != null ? sp : StyledParagraph.plain(p.text));
         }
-        // Same-directory rename replaces the previous version atomically on Android.
-        if (!temp.renameTo(new File(dir, "book.json"))) throw new IOException("book.json rename");
+        return new TertapDocument(list);
+    }
+
+    Book trackImported(TertapFile file) {
+        preservedFiles.put(file.getDocumentId(), file);
+        return TertapAndroidBridge.tertapFileToBook(file, sessions().sessionFor(file.getDocumentId()));
+    }
+
+    TertapFile toTertapFile(Book b, FontMode fontMode) {
+        return TertapAndroidBridge.bookToTertapFile(
+            b,
+            fontMode,
+            sessions().deviceId(),
+            preservedFiles.get(b.id)
+        );
+    }
+
+    void write(Book b) throws Exception {
+        TertapFile existing = preservedFiles.get(b.id);
+        FontMode mode = existing != null ? existing.getSettings().getFontMode() : FontMode.DEFAULT;
+        write(b, mode, 0f);
+    }
+
+    TertapFile write(Book b, FontMode fontMode, float scrollYPt) throws Exception {
+        TertapFile file = toTertapFile(b, fontMode);
+        TertapFile saved = storage.save(file);
+        preservedFiles.put(saved.getDocumentId(), saved);
+        writeSession(b, scrollYPt);
+        return saved;
+    }
+
+    void writeSession(Book b, float scrollYPt) {
+        if (b == null) return;
+        float safePt = Float.isFinite(scrollYPt) && scrollYPt >= 0f ? scrollYPt : 0f;
+        sessions().saveSession(
+            b.id,
+            new DocumentSession(b.lastPageIndex, b.lastCursorParagraphIndex, b.lastCursorOffset, Math.round(safePt), safePt)
+        );
     }
 
     boolean delete(Book book) {
-        File dir = new File(root, book.id);
-        File file = new File(dir, "book.json");
-        if (file.exists() && !file.delete()) return false;
-        new File(dir, "book.tmp").delete();
-        dir.delete();
-        return true;
+        preservedFiles.remove(book.id);
+        boolean ok = storage.delete(book.id);
+        File dir = new File(legacyRoot, book.id);
+        if (dir.isDirectory()) {
+            new File(dir, "book.json").delete();
+            new File(dir, "book.json.migrated").delete();
+            new File(dir, "book.tmp").delete();
+            dir.delete();
+        }
+        return ok;
     }
 }
