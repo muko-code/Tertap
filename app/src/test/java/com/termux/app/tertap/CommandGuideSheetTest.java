@@ -168,6 +168,25 @@ public class CommandGuideSheetTest {
         assertFalse(sheet.isShowing());
         assertEquals("gönder txt", activity.bar.input.getText().toString());
         assertEquals(10, activity.bar.input.getSelectionEnd());
+
+        // 5) Layer 7 print export commands in DOSYA & OTURUM prefill cleanly without auto-running.
+        String[][] printRows = new String[][]{
+            {"gönder pdf", "gönder pdf"},
+            {"gönder png [no]", "gönder png"},
+            {"dışa aktar pdf", "dışa aktar pdf"},
+            {"dışa aktar png [no]", "dışa aktar png"},
+        };
+        for (String[] pair : printRows) {
+            activity.command("rehber");
+            sheet = activity.activeGuideSheet;
+            sheet.sectionHeaderView(3).performClick();
+            View row = sheet.commandRowView(pair[0]);
+            assertNotNull("~/rehber must list " + pair[0], row);
+            row.performClick();
+            assertFalse(sheet.isShowing());
+            assertEquals(pair[1], activity.bar.input.getText().toString());
+            assertEquals(pair[1].length(), activity.bar.input.getSelectionEnd());
+        }
     }
 
     @Test public void riskyCommandsNeverAutoExecuteOnTap() {

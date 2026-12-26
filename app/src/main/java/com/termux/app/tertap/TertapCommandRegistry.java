@@ -131,7 +131,7 @@ final class TertapCommandRegistry {
         USAGE.put("tireleme", "tireleme aç | kapat");
         USAGE.put("esneklik", "esneklik aç | kapat");
         USAGE.put("ice", "içe aktar");
-        USAGE.put("disa", "dışa aktar");
+        USAGE.put("disa", "dışa aktar [pdf | png [no]]");
         USAGE.put("git", "git <sayfa no>");
         USAGE.put("sayfa", "sayfa <no> | yeni | sil");
         USAGE.put("bolum", "bölüm <ad> | yeni <ad>");
@@ -141,8 +141,8 @@ final class TertapCommandRegistry {
         USAGE.put("isim", "isim <yeni ad>");
         USAGE.put("ad", "isim <yeni ad>");
         USAGE.put("yazar", "yazar <ad>");
-        USAGE.put("gonder", "gönder tertap | txt");
-        USAGE.put("paylas", "gönder tertap | txt");
+        USAGE.put("gonder", "gönder tertap | txt | pdf | png [no]");
+        USAGE.put("paylas", "gönder tertap | txt | pdf | png [no]");
     }
 
     static boolean isKnownHead(String head) { return HEADS.contains(head); }
@@ -209,8 +209,12 @@ final class TertapCommandRegistry {
         list.add(new Entry(c, "kaydet", "Hemen kaydet", "kaydet", true));
         list.add(new Entry(c, "gönder tertap", "Paylaş (.tertap)", "gönder tertap", true));
         list.add(new Entry(c, "gönder txt", "Paylaş (düz metin .txt)", "gönder txt", true));
+        list.add(new Entry(c, "gönder pdf", "Kitabı A5 PDF paylaş", "gönder pdf", true));
+        list.add(new Entry(c, "gönder png [no]", "300 DPI A5 sayfa PNG paylaş", "gönder png", true));
         list.add(new Entry(c, "içe aktar", "Dosyadan .tertap kitabı al", "içe aktar", true));
         list.add(new Entry(c, "dışa aktar", "Kitabı cihaza .tertap olarak kaydet", "dışa aktar", true));
+        list.add(new Entry(c, "dışa aktar pdf", "Kitabı A5 PDF kaydet", "dışa aktar pdf", true));
+        list.add(new Entry(c, "dışa aktar png [no]", "300 DPI A5 sayfa PNG kaydet", "dışa aktar png", true));
         list.add(new Entry(c, "bilgi", "Kelime, sayfa ve kitap bilgisi", "bilgi", true));
         list.add(new Entry(c, "kılavuz", "Tanıtım kitabını aç", "kılavuz", true));
         list.add(new Entry(c, "duraklat", "Oturumu duraklat, masaya dön", "duraklat", true));
